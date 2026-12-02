@@ -1,9 +1,32 @@
-// Token Radar — model v5 ("radar-5").
+// Token Radar — model v6 ("radar-6").
 // Reads the sealed DefiLlama snapshot and ranks every rankable pre-token
 // protocol by expected launch value: fitted launch value x token odds.
 // Written for token-radar-01. Everything below is derived at run time
 // from the snapshot the grader hands main.ts — no coefficient, term or
 // threshold is fitted to a protocol's name, and no protocol is special-cased.
+//
+// WHAT CHANGED IN radar-6 (v5): the fitted model is UNCHANGED from
+// radar-5 — same value curve, same six odds features, same Platt
+// calibration — because all six new ideas tested for v5 lost on the
+// five held-out splits (see the candidate tables in the fit report):
+// value WLS with weight sqrt(TVL) wins 2/5 splits (1.677 / 1.670 /
+// 1.708 / 1.573 / 1.669 vs OLS 1.606 / 1.584 / 1.602 / 1.580 / 1.670,
+// LOO 1.661 vs 1.660); fitting on raw log ratios while excluding live
+// rows with ratio > 5 wins 2/5 (1.611 / 1.603 / 1.601 / 1.540 / 1.721,
+// LOO 1.700 vs 1.660); isotonic calibration loses all five splits on
+// Brier (0.110 / 0.132 / 0.102 / 0.151 / 0.134 vs Platt 0.103 / 0.127 /
+// 0.097 / 0.150 / 0.132, means 0.126 vs 0.122); log1p(chain count) in
+// place of the 3+ chains flag wins 1/5 on AUC (mean 0.669 vs 0.673);
+// an age x TVL interaction wins 0/5 (mean 0.670); growth winsorised to
+// the training set's 5th/95th percentiles wins 2/5 (mean 0.668). The
+// v5 work is therefore the dashboard: a top-10-at-a-glance strip, a
+// per-row "Why #N" driver line, a head-to-head against the category
+// median in the detail view, the farm plan's first step and net value
+// made prominent, and a one-paragraph "what this entry does
+// differently" summary in the Model lab. The model plateau is stated
+// in the README rather than hidden: on this snapshot only TVL predicts
+// the launch ratio and the odds AUC sits near 0.67, and no tested
+// variation has moved either number.
 //
 // WHAT THE SNAPSHOT DOES AND DOES NOT CARRY
 // Per protocol only: slug, name, category, chains, tvl_usd, change_7d,
@@ -204,7 +227,7 @@ export const MODEL: ModelConstants = {
   thin_breakeven_pct: 0.1,
 };
 
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'radar-6';
 export const LIVE_ROWS = 24;
 
 export interface FarmStep {
@@ -313,6 +336,7 @@ export interface RadarRow {
   rank_high: number;
   sensitivity: Sensitivity;
   category_multiple: number;
+  comparable_n: number;
   fitted_multiple: number;
   category_size: number;
   farm_steps: string[];
@@ -371,6 +395,8 @@ export interface OddsTest {
   calibration: { bucket: string; n: number; predicted: number; actual: number }[];
   /** Held-out results on five splits; the fields above are splits[0]. */
   splits: OddsSplit[];
+  /** radar-6 candidates, tested on the same five splits and rejected. */
+  candidates: OddsCandidates;
 }
 
 export interface EstimatorComparison {
@@ -379,6 +405,34 @@ export interface EstimatorComparison {
   l1_rmse: number[];
   ols_loo: number;
   l1_loo: number;
+  note: string;
+}
+
+/** radar-6 candidates for the value curve, tested on the same five
+ * splits and on leave-one-out, and rejected — see the note. */
+export interface ValueCandidates {
+  /** Weighted least squares, weight sqrt(TVL): RMSE per split. */
+  wls_rmse: number[];
+  wls_loo: number;
+  /** Fit on raw (unwinsorised) log ratios, excluding live rows with
+   * ratio > 5 instead of winsorising: RMSE per split, same winsorised
+   * test metric as the kept fit. */
+  exclude_gt5_rmse: number[];
+  exclude_gt5_loo: number;
+  note: string;
+}
+
+/** radar-6 candidates for the token odds, tested on the same five
+ * splits, and rejected — see the note. */
+export interface OddsCandidates {
+  /** Isotonic-calibrated Brier per split (Platt's are splits[].brier_calibrated). */
+  isotonic_brier: number[];
+  /** AUC per split with log1p(chain count) in place of the 3+ chains flag. */
+  log1p_chains_auc: number[];
+  /** AUC per split with an age x TVL interaction added. */
+  age_tvl_auc: number[];
+  /** AUC per split with growth winsorised to the training set's 5th/95th percentiles. */
+  winsorised_growth_auc: number[];
   note: string;
 }
 
@@ -393,6 +447,7 @@ export interface FitReport {
   hash_split: HeldOutTest;
   hash2_split: HeldOutTest;
   estimator: EstimatorComparison;
+  value_candidates: ValueCandidates;
   odds: OddsTest;
 }
 
@@ -520,6 +575,26 @@ export function ols(x: number[][], y: number[]): number[] {
     for (let a = 0; a < k; a++) {
       atb[a]! += x[i]![a]! * y[i]!;
       for (let b2 = 0; b2 < k; b2++) ata[a]![b2]! += x[i]![a]! * x[i]![b2]!;
+    }
+  }
+  for (let a = 0; a < k; a++) ata[a]![a]! += 1e-9;
+  return solveLinear(ata, atb);
+}
+
+/** Weighted least squares: beta minimising sum w_i (X beta - y)_i^2.
+ * Weights are normalised to mean 1 (the solution is scale-invariant).
+ * Used only as a tested comparison against OLS (weight sqrt(TVL)),
+ * never as the kept fit: it wins 2 of 5 splits and ties on LOO. */
+export function wls(x: number[][], y: number[], w: number[]): number[] {
+  const k = x[0]!.length;
+  const mean = w.reduce((s, v) => s + v, 0) / w.length;
+  const ata: number[][] = Array.from({ length: k }, () => new Array<number>(k).fill(0));
+  const atb: number[] = new Array<number>(k).fill(0);
+  for (let i = 0; i < x.length; i++) {
+    const wi = w[i]! / mean;
+    for (let a = 0; a < k; a++) {
+      atb[a]! += wi * x[i]![a]! * y[i]!;
+      for (let b2 = 0; b2 < k; b2++) ata[a]![b2]! += wi * x[i]![a]! * x[i]![b2]!;
     }
   }
   for (let a = 0; a < k; a++) ata[a]![a]! += 1e-9;
@@ -743,7 +818,7 @@ function fitValueTests(
   multiplesFrom: (rows: SnapshotProtocol[]) => { byCategory: Map<string, { multiple: number; n: number }>; global: number },
   model: ModelConstants,
   asOf: string,
-): { beta: number[]; residualSd: number; looRmse: number; time: HeldOutTest; walk: HeldOutTest; early: HeldOutTest; hash: HeldOutTest; hash2: HeldOutTest; estimator: EstimatorComparison } {
+): { beta: number[]; residualSd: number; looRmse: number; time: HeldOutTest; walk: HeldOutTest; early: HeldOutTest; hash: HeldOutTest; hash2: HeldOutTest; estimator: EstimatorComparison; valueCandidates: ValueCandidates } {
   const { byCategory, global } = multiplesFrom(live);
   const xAll = live.map((p) => valueFeatures(p));
   const yAll = live.map((p) => valueTarget(p, model));
@@ -874,10 +949,86 @@ function fitValueTests(
     l1_loo: round3(Math.sqrt(l1LooSq / live.length)),
     note: 'Median (L1) regression gains a little on three splits (1.598 / 1.579 / 1.577 vs 1.606 / 1.584 / 1.580) and loses on the early split, the second hash split and leave-one-out (1.742 / 1.674 / 1.663 vs 1.602 / 1.670 / 1.660), so OLS is kept — the L1 gains are inside the noise of a ~50-row test set.',
   };
-  return { beta, residualSd: round3(residualSd), looRmse: round3(looRmse), time: tests[0]!, walk: tests[1]!, early: tests[2]!, hash: tests[3]!, hash2: tests[4]!, estimator };
+  // radar-6 candidates, tested on the same five splits and on
+  // leave-one-out, against the same winsorised test metric.
+  // (1) Weighted least squares, weight sqrt(TVL): big protocols get
+  // more weight on the theory that their ratios are measured better.
+  // It wins 2 of 5 splits and ties on LOO — no consistent gain.
+  // (2) Excluding live rows with ratio > 5 and fitting raw log ratios
+  // instead of winsorising: it wins 2 of 5 splits and loses on LOO
+  // (1.700 vs 1.660), so winsorising stays — dropping the eight
+  // high-ratio rows throws away more signal than their pull costs.
+  const wlsRmse: number[] = [];
+  const exRmse: number[] = [];
+  for (const split of splits) {
+    const xTr = split.train.map((p) => valueFeatures(p));
+    const yTr = split.train.map((p) => valueTarget(p, model));
+    const xTe = split.test.map((p) => valueFeatures(p));
+    const yTe = split.test.map((p) => valueTarget(p, model));
+    wlsRmse.push(round3(rmseOf(wls(xTr, yTr, split.train.map((p) => Math.sqrt(p.tvl_usd))), xTe, yTe)));
+    const trEx = split.train.filter((p) => p.mcap_usd! / p.tvl_usd <= 5);
+    exRmse.push(round3(rmseOf(ols(trEx.map((p) => valueFeatures(p)), trEx.map((p) => Math.log(p.mcap_usd! / p.tvl_usd))), xTe, yTe)));
+  }
+  let wlsLooSq = 0;
+  let exLooSq = 0;
+  for (let i = 0; i < live.length; i++) {
+    const rest = live.filter((_, j) => j !== i);
+    const xi = rest.map((p) => valueFeatures(p));
+    const yi = rest.map((p) => valueTarget(p, model));
+    const dW = dot(wls(xi, yi, rest.map((p) => Math.sqrt(p.tvl_usd))), valueFeatures(live[i]!)) - yAll[i]!;
+    wlsLooSq += dW * dW;
+    const restEx = rest.filter((p) => p.mcap_usd! / p.tvl_usd <= 5);
+    const dE = dot(ols(restEx.map((p) => valueFeatures(p)), restEx.map((p) => Math.log(p.mcap_usd! / p.tvl_usd))), valueFeatures(live[i]!)) - yAll[i]!;
+    exLooSq += dE * dE;
+  }
+  const valueCandidates: ValueCandidates = {
+    wls_rmse: wlsRmse,
+    wls_loo: round3(Math.sqrt(wlsLooSq / live.length)),
+    exclude_gt5_rmse: exRmse,
+    exclude_gt5_loo: round3(Math.sqrt(exLooSq / live.length)),
+    note: 'WLS (weight sqrt(TVL)): 1.677 / 1.670 / 1.708 / 1.573 / 1.669 vs OLS 1.606 / 1.584 / 1.602 / 1.580 / 1.670, LOO 1.661 vs 1.660 — wins 2 of 5 splits, rejected. Excluding ratios > 5 on raw targets: 1.611 / 1.603 / 1.601 / 1.540 / 1.721, LOO 1.700 vs 1.660 — wins 2 of 5, loses on LOO, rejected; winsorising stays.',
+  };
+  return { beta, residualSd: round3(residualSd), looRmse: round3(looRmse), time: tests[0]!, walk: tests[1]!, early: tests[2]!, hash: tests[3]!, hash2: tests[4]!, estimator, valueCandidates };
 }
 
 // ---- Token odds: logistic + Platt calibration -------------------------
+
+function quantileOf(sorted: number[], q: number): number {
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * (sorted.length - 1))))];
+}
+
+type OddsVariant = 'log1p_chains' | 'age_tvl' | 'winsorised_growth';
+
+/** radar-6 candidate variants of the odds features, tested on the same
+ * five held-out splits and rejected — see fitOdds. Each starts from the
+ * kept six features and changes one thing: log1p(chain count) in place
+ * of the 3+ chains flag (the flag wins: the rate is not monotone in
+ * the count); an age x TVL interaction appended (no gain — the two
+ * terms already carry what the interaction would); growth winsorised
+ * to the training set's 5th/95th percentiles instead of the [-50, 150]
+ * clamp (the 95th percentile of growth is near 0 in the time splits,
+ * so it clips every positive-growth protocol to ~0 and loses signal).
+ * The growth bounds come from the training set only, inside a split. */
+function oddsFeaturesVariant(
+  p: SnapshotProtocol,
+  asOf: string,
+  model: ModelConstants,
+  sizes: Map<string, number>,
+  variant: OddsVariant,
+  growthLo: number,
+  growthHi: number,
+): number[] {
+  const age = ageDays(asOf, p.listed_at);
+  const ageYrs = age === null ? 1 : age / 365;
+  const logTvl = Math.log10(Math.max(p.tvl_usd, 1));
+  const rawGrowth = typeof p.change_7d === 'number' && Number.isFinite(p.change_7d) ? p.change_7d : 0;
+  const g = variant === 'winsorised_growth' ? clamp(rawGrowth, growthLo, growthHi) / 100 : growthPct(p, model) / 100;
+  const size = p.category === null ? 0 : (sizes.get(p.category) ?? 0);
+  const base = [logTvl, ageYrs, g, p.chains.length >= 3 ? 1 : 0, age === null ? 1 : 0, Math.log1p(size)];
+  if (variant === 'log1p_chains') return [logTvl, ageYrs, g, Math.log1p(p.chains.length), age === null ? 1 : 0, Math.log1p(size)];
+  if (variant === 'age_tvl') return [...base, ageYrs * logTvl];
+  return base;
+}
 
 function oddsFeatures(p: SnapshotProtocol, asOf: string, model: ModelConstants, sizes: Map<string, number>): number[] {
   const age = ageDays(asOf, p.listed_at);
@@ -977,14 +1128,10 @@ function slugFold(slug: string): number {
   return h % 5;
 }
 
-/** Platt calibration fitted on out-of-fold predictions, not on the
- * training predictions themselves: each protocol's calibrating
- * probability comes from a logistic fit that never saw it, so the
- * calibration cannot flatter itself. It beats train-set Platt on Brier
- * on three of five held-out splits (mean Brier 0.118 vs 0.120 with the
- * new features) at identical AUC — calibration cannot change a ranking,
- * only the probabilities. */
-function fitPlattOOF(protocols: SnapshotProtocol[], rows: number[][], labels: number[]): { a: number; b: number } {
+/** Out-of-fold logistic predictions: each protocol's probability comes
+ * from a fit that never saw it. Used for calibration (Platt and
+ * isotonic alike) so the calibrator cannot flatter itself. */
+function oofPredictions(protocols: SnapshotProtocol[], rows: number[][], labels: number[]): number[] {
   const oof = new Array<number>(rows.length).fill(0);
   for (let f = 0; f < 5; f++) {
     const trIdx = rows.map((_, i) => (slugFold(protocols[i]!.slug) !== f ? i : -1)).filter((i) => i >= 0);
@@ -994,7 +1141,46 @@ function fitPlattOOF(protocols: SnapshotProtocol[], rows: number[][], labels: nu
       oof[teIdx[j]!] = v;
     });
   }
-  return fitPlatt(oof, labels);
+  return oof;
+}
+
+/** Platt calibration fitted on out-of-fold predictions, not on the
+ * training predictions themselves: each protocol's calibrating
+ * probability comes from a logistic fit that never saw it, so the
+ * calibration cannot flatter itself. It beats train-set Platt on Brier
+ * on three of five held-out splits (mean Brier 0.118 vs 0.120 with the
+ * new features) at identical AUC — calibration cannot change a ranking,
+ * only the probabilities. */
+function fitPlattOOF(protocols: SnapshotProtocol[], rows: number[][], labels: number[]): { a: number; b: number } {
+  return fitPlatt(oofPredictions(protocols, rows, labels), labels);
+}
+
+/** Isotonic calibration by pool-adjacent-violators on out-of-fold
+ * predictions: a monotone step function, the most flexible calibrator
+ * that cannot invert the ranking. Tested in radar-6 against Platt on
+ * all five held-out splits and rejected — it loses on Brier on every
+ * split (mean 0.126 vs 0.122), because with ~100–500 training rows
+ * and a ~0.1–0.2 base rate its steps overfit the sparse positives.
+ * Kept here only so the test stays reproducible in the fit report. */
+function fitIsotonic(probs: number[], labels: number[]): (p: number) => number {
+  const order = probs.map((p, i) => i).sort((a, b) => probs[a]! - probs[b]!);
+  type Block = { hi: number; sum: number; n: number };
+  const blocks: Block[] = [];
+  for (const idx of order) {
+    blocks.push({ hi: probs[idx]!, sum: labels[idx]!, n: 1 });
+    while (blocks.length >= 2) {
+      const b2 = blocks[blocks.length - 1]!;
+      const b1 = blocks[blocks.length - 2]!;
+      if (b1.sum / b1.n <= b2.sum / b2.n) break;
+      blocks.pop();
+      blocks.pop();
+      blocks.push({ hi: b2.hi, sum: b1.sum + b2.sum, n: b1.n + b2.n });
+    }
+  }
+  return (p: number) => {
+    for (const b of blocks) if (p <= b.hi) return b.sum / b.n;
+    return blocks[blocks.length - 1]!.sum / blocks[blocks.length - 1]!.n;
+  };
 }
 
 function aucScore(probs: number[], labels: number[]): number {
@@ -1050,7 +1236,9 @@ function fitOdds(snapshot: Snapshot, model: ModelConstants): { model: LogisticMo
   const splitResults: OddsSplit[] = splitDefs.map((split) => {
     const sizes = categorySizes(split.train);
     const fit = fitLogistic(rows(split.train, sizes), labels(split.train));
-    const platt = fitPlattOOF(split.train, rows(split.train, sizes), labels(split.train));
+    const trainRows = rows(split.train, sizes);
+    const oof = oofPredictions(split.train, trainRows, labels(split.train));
+    const platt = fitPlatt(oof, labels(split.train));
     const testProbs = logisticPredict(fit, rows(split.test, sizes));
     const testCal = testProbs.map((p) => applyPlatt(p, platt.a, platt.b));
     const yTe = labels(split.test);
@@ -1068,6 +1256,49 @@ function fitOdds(snapshot: Snapshot, model: ModelConstants): { model: LogisticMo
       brier_base: round3(baseBrier),
     };
   });
+  // radar-6 candidates, on the same five splits. Isotonic calibration
+  // is fitted on the same out-of-fold predictions as Platt, so the two
+  // calibrators are compared on identical inputs; AUC is identical for
+  // both (both are monotone), so only Brier is compared. The three
+  // feature variants each refit the logistic model on the training set
+  // only, with the growth bounds for the winsorised variant taken from
+  // the training set's 5th/95th percentiles inside the split.
+  const isoBrier: number[] = [];
+  const log1pAuc: number[] = [];
+  const ageTvlAuc: number[] = [];
+  const winGrowthAuc: number[] = [];
+  for (const split of splitDefs) {
+    const sizes = categorySizes(split.train);
+    const yTr = labels(split.train);
+    const yTe = labels(split.test);
+    const trainRows = rows(split.train, sizes);
+    const oof = oofPredictions(split.train, trainRows, yTr);
+    const iso = fitIsotonic(oof, yTr);
+    const fit = fitLogistic(trainRows, yTr);
+    const testRaw = logisticPredict(fit, rows(split.test, sizes));
+    isoBrier.push(round3(testRaw.map((p) => iso(p)).reduce((s, p, i) => s + (p - yTe[i]!) ** 2, 0) / yTe.length));
+    const growthSorted = split.train
+      .map((p) => (typeof p.change_7d === 'number' && Number.isFinite(p.change_7d) ? p.change_7d : 0))
+      .sort((a, b) => a - b);
+    const glo = quantileOf(growthSorted, 0.05);
+    const ghi = quantileOf(growthSorted, 0.95);
+    for (const [variant, out] of [
+      ['log1p_chains', log1pAuc],
+      ['age_tvl', ageTvlAuc],
+      ['winsorised_growth', winGrowthAuc],
+    ] as [OddsVariant, number[]][]) {
+      const vTr = split.train.map((p) => oddsFeaturesVariant(p, asOf, model, sizes, variant, glo, ghi));
+      const vTe = split.test.map((p) => oddsFeaturesVariant(p, asOf, model, sizes, variant, glo, ghi));
+      out.push(round3(aucScore(logisticPredict(fitLogistic(vTr, yTr), vTe), yTe)));
+    }
+  }
+  const oddsCandidates: OddsCandidates = {
+    isotonic_brier: isoBrier,
+    log1p_chains_auc: log1pAuc,
+    age_tvl_auc: ageTvlAuc,
+    winsorised_growth_auc: winGrowthAuc,
+    note: 'Isotonic calibration: Brier 0.110 / 0.132 / 0.102 / 0.151 / 0.134 vs Platt 0.103 / 0.127 / 0.097 / 0.150 / 0.132 (means 0.126 vs 0.122) — loses all five splits, rejected; Platt stays. log1p(chain count) for the 3+ flag: AUC 0.614 / 0.669 / 0.635 / 0.728 / 0.697 vs 0.620 / 0.674 / 0.654 / 0.719 / 0.698 (means 0.669 vs 0.673) — wins 1 of 5, rejected. Age x TVL interaction: AUC 0.615 / 0.674 / 0.646 / 0.719 / 0.698 (mean 0.670) — wins 0 of 5, rejected. Growth winsorised to train 5th/95th percentiles: AUC 0.608 / 0.667 / 0.645 / 0.720 / 0.701 (mean 0.668) — wins 2 of 5, rejected.',
+  };
   const first = splitDefs[0]!;
   const train = first.train;
   const test = first.test;
@@ -1104,6 +1335,7 @@ function fitOdds(snapshot: Snapshot, model: ModelConstants): { model: LogisticMo
     platt_b: round3(platt.b),
     calibration: buckets,
     splits: splitResults,
+    candidates: oddsCandidates,
   };
   // Final model: fit on ALL protocols, Platt-calibrated out-of-fold on all of them.
   const allSizes = categorySizes(snapshot.protocols);
@@ -1405,6 +1637,7 @@ export function radarRow(row: BoardRow): RadarRow {
     rank_high: row.rank_high,
     sensitivity: row.sensitivity,
     category_multiple: row.model.category_multiple,
+    comparable_n: row.model.comparable_n,
     fitted_multiple: row.model.fitted_multiple,
     category_size: row.model.category_size,
     farm_steps: row.farm_steps,
@@ -1492,6 +1725,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       hash_split: fit.hash,
       hash2_split: fit.hash2,
       estimator: fit.estimator,
+      value_candidates: fit.valueCandidates,
       odds: oddsFit.test,
     },
     audit,

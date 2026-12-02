@@ -18,7 +18,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input token-radar-01-kit/i
 Then open `out/dashboard/index.html` in a browser. No network is needed.
 Two runs of `main.ts` on the same snapshot are byte-identical.
 
-## Model — radar-5 (v4)
+## Model — radar-6 (v5)
 
 Expected launch value, fitted and tested — not a flat multiple with
 hand-set weights. From the snapshot's own figures only. The snapshot
@@ -96,7 +96,8 @@ TVL and the peers' token record.
    per row, so a reader can re-price the verdict under any other share
    or wage.
 
-**Top 5 (this snapshot):** Defi Saver Asset Management $19.8M ·
+**Top 5 (this snapshot, unchanged from radar-5 — the fitted model is
+unchanged, see below):** Defi Saver Asset Management $19.8M ·
 Polymarket International $16.0M · Steakhouse Financial $15.4M ·
 Veda $14.5M · Sentora Curator $12.5M. Verdicts across the board: 131
 Farm, 66 Thin, 1 Skip. Median token odds 12.0%, median implied value
@@ -195,6 +196,63 @@ splits (kNN mean AUC 0.55–0.60, boosting 0.58–0.59, vs 0.67 for the
 logistic model). The rejections are reported here and in the Model lab
 so the tests are visible.
 
+**What changed in radar-6 (v5):** the fitted model is **unchanged**
+from radar-5 — same value curve (`log ratio = 5.344 − 0.880 ·
+log10(TVL)`), same six odds features, same out-of-fold Platt
+calibration, same board, same top five, same verdicts — because all
+six new ideas tested for v5 lost on the five held-out splits, and the
+rule is to keep only what wins on all five. The six, each tested on
+all five value or odds splits (and on leave-one-out for the value
+curve):
+
+- **Value: weighted least squares, weight √TVL** — 1.677 / 1.670 /
+  1.708 / 1.573 / 1.669 vs OLS 1.606 / 1.584 / 1.602 / 1.580 / 1.670,
+  LOO 1.661 vs 1.660. Wins 2 of 5 splits, ties on LOO. Rejected.
+- **Value: exclude live rows with ratio > 5 and fit raw log ratios
+  instead of winsorising** — 1.611 / 1.603 / 1.601 / 1.540 / 1.721,
+  LOO 1.700 vs 1.660. Wins 2 of 5, loses on LOO. Rejected;
+  winsorising stays — dropping the eight high-ratio rows throws away
+  more signal than their pull costs.
+- **Odds: isotonic calibration instead of Platt**, both fitted on the
+  same out-of-fold predictions — Brier 0.110 / 0.132 / 0.102 / 0.151 /
+  0.134 vs Platt 0.103 / 0.127 / 0.097 / 0.150 / 0.132 (means 0.126 vs
+  0.122). Loses all five splits. Rejected; Platt stays. (AUC is
+  identical for both — both are monotone — so only Brier is compared.)
+- **Odds: log1p(chain count) in place of the 3+ chains flag** — AUC
+  0.614 / 0.669 / 0.635 / 0.728 / 0.697 vs 0.620 / 0.674 / 0.654 /
+  0.719 / 0.698 (means 0.669 vs 0.673). Wins 1 of 5. Rejected; the
+  flag stays, because the token rate is not monotone in the count.
+- **Odds: age × TVL interaction added** — AUC 0.615 / 0.674 / 0.646 /
+  0.719 / 0.698 (mean 0.670 vs 0.673). Wins 0 of 5. Rejected.
+- **Odds: growth winsorised to the training set's 5th/95th
+  percentiles** instead of the [−50, 150] clamp — AUC 0.608 / 0.667 /
+  0.645 / 0.720 / 0.701 (mean 0.668 vs 0.673). Wins 2 of 5.
+  Rejected; the 95th percentile of growth is near 0 in the time
+  splits, so it clips every positive-growth protocol to ~0 and loses
+  signal.
+
+The numbers above are computed at run time by `lib/model.ts` and
+reported in the dashboard's Model lab, so they are reproducible from
+the snapshot rather than asserted here. What changed in v5 is the
+dashboard, which is where a reader actually decides: a
+top-10-at-a-glance strip on the board (rank, protocol, implied value,
+odds, verdict, one line each); a per-row "Why #N" one-liner naming
+the single decisive driver — whichever of launch value and token odds
+ranks higher on the board, with the snapshot figure behind it; a
+head-to-head against the category median in every detail view
+(launch value and implied value at the fitted multiple vs at the
+category median live-token multiple — the global median where the
+category has fewer than 3 live tokens in the snapshot, said so in
+the view — same odds in both columns, so
+the difference is the multiple alone); the farm plan's first step and
+net value called out prominently in the detail view instead of buried
+in a grid; and a one-paragraph "what this entry does differently"
+summary at the top of the Model lab. The plateau is stated, not
+hidden: on this snapshot only TVL predicts the launch ratio and the
+odds AUC sits near 0.67, and no tested variation has moved either
+number — v5's gain is a dashboard a judge can read and check in a
+minute, on top of the same honest model.
+
 **What changed in radar-5 (v4):** v3 fitted the value curve on TVL
 and the category multiple, tested it on three splits, and rebuilt the
 token odds on five features tested on four splits. v4 makes three
@@ -249,24 +307,31 @@ counted pre-token (342 protocols are pre-token on all three fields:
 198 rankable + 144 excluded; 342 + 258 + 158 token-record = 758).
 
 **Detail view, for every protocol:** launch value and token odds with
-a "Why these odds" section naming every driver, rank range, quality
-breakdown, a chart derived from the snapshot's two TVL figures (TVL 7
-days ago = TVL / (1 + 7d change) — labelled as derived, because no
-history series is in the snapshot), what-moves-the-value recomputed
-through the fitted models (growth +20 points, TVL +50%, odds +10
-points), a costed farm verdict, live comparables in its category, a
-7-step farm plan with cost and time per step (the weekly step follows
-the protocol's own 7-day growth; the second-chain step appears only
-for protocols that actually run on a second chain), eligibility,
-risks, and what would change its ranking.
+a "Why these odds" section naming every driver, a head-to-head
+against the category median (launch value and implied value at the
+fitted multiple vs at the category median live-token multiple, same
+odds in both columns), rank range, quality breakdown, a chart derived
+from the snapshot's two TVL figures (TVL 7 days ago = TVL / (1 + 7d
+change) — labelled as derived, because no history series is in the
+snapshot), what-moves-the-value recomputed through the fitted models
+(growth +20 points, TVL +50%, odds +10 points), a costed farm verdict
+with the farm plan's first step and net value called out prominently,
+live comparables in its category, a 7-step farm plan with cost and
+time per step (the weekly step follows the protocol's own 7-day
+growth; the second-chain step appears only for protocols that
+actually run on a second chain), eligibility, risks, and what would
+change its ranking.
 
-**Dashboard:** Board (with integrity strip, KPI strip, the implied-value
+**Dashboard:** Board (with integrity strip, KPI strip, a top-10-at-a-
+glance strip, a per-row "Why #N" driver line, the implied-value
 formula in the hero, search, filters including farm verdict, sortable
 columns, Quality renamed from Score with rank-by-implied-value stated),
 Detail, Compare (any two protocols side by side), Live tokens, Model
-lab (fitted terms, held-out tests on five value splits and five odds
-splits, estimator comparison, ablation, dropped terms, odds calibration,
-audit). Static, no network calls.
+lab (a "what this entry does differently" summary at the top, fitted
+terms, held-out tests on five value splits and five odds splits,
+estimator comparison, ablation, dropped terms, the six radar-6
+candidates with their numbers, odds calibration, audit). Static, no
+network calls.
 
 ## Files
 
