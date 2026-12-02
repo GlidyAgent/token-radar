@@ -29,7 +29,6 @@
     </div>
     <div class="strip" id="integrity" aria-label="Integrity checks"></div>
     <div class="grid kpis" id="kpis" aria-label="Board statistics"></div>
-    <div class="top10" id="top10" aria-label="Top 10 at a glance"></div>
     <div class="controls" id="controls">
       <input id="q" type="search" placeholder="Search name or slug…" aria-label="Search">
       <select id="fCat" aria-label="Category"><option value="">All categories</option></select>
@@ -55,12 +54,12 @@
         <thead><tr>
           <th data-sort="rank">Rank</th><th data-sort="name">Protocol</th><th data-sort="category">Category</th>
           <th data-sort="chains">Chains</th><th data-sort="tvl_usd">TVL</th><th data-sort="change_7d">7d</th>
-          <th data-sort="token_odds">Odds</th><th data-sort="score">Quality</th><th data-sort="implied_value_usd">Implied value</th><th data-sort="farm_verdict">Verdict</th>
+          <th data-sort="token_odds">Odds</th><th data-sort="score">Quality</th><th data-sort="implied_value_usd">Implied value</th><th data-sort="range_width">Rank range</th><th data-sort="farm_verdict">Verdict</th>
         </tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
-    <p class="hint">Rank is by implied value alone. Quality is a separate 0–100 read on value, odds, growth and staying power, so a lower-ranked row can score higher on quality. Click any row for its full detail view: launch value, token odds and what drives them, rank range, a costed farm verdict, what moves its value, and a step-by-step farm plan. Click a column header to sort. Compare any two protocols on the Compare tab.</p>
+    <p class="hint">Rank is by implied value alone. Quality is a separate 0–100 read on value, odds, growth and staying power, so a lower-ranked row can score higher on quality. Rank range is the 1-sigma band from the fit's leave-one-out residual SD — where a row could plausibly sit once the fit's noise is counted. The bands are wide, so a top rank is far from secure; the detail view shows each row's band and explains it. Click any row for its full detail view: launch value, token odds and what drives them, rank range, a costed farm verdict, what moves its value, and a step-by-step farm plan. Click a column header to sort. Compare any two protocols on the Compare tab.</p>
   </section>
   <section id="view-detail" class="view" aria-label="Detail"><div id="detail"></div></section>
   <section id="view-compare" class="view" aria-label="Compare">

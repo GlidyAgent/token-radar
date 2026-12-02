@@ -45,18 +45,3 @@ a{color:var(--accent)}a:visited{color:var(--accent)}
 .kpis{margin:10px 0}
 .kpis .stat b{font-size:20px}
 .controls label{font-size:14px;color:var(--muted);display:flex;align-items:center;gap:8px}
-.top10{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:6px 18px 12px;margin:10px 0;box-shadow:0 8px 24px rgba(0,0,0,.25)}
-.top10 h2{margin:10px 0 4px}
-.top10list{margin:0;padding-left:22px}
-.top10list li{padding:4px 0;border-bottom:1px solid var(--line)}
-.top10list li:last-child{border-bottom:none}
-.top10list a{color:var(--text);text-decoration:none}
-.top10list a:hover b{color:var(--accent)}
-.why{display:block;color:var(--muted);font-size:12px;margin-top:2px}
-.callout{display:flex;gap:16px;flex-wrap:wrap;align-items:stretch;background:var(--card2);border:1px solid var(--gold);border-radius:10px;padding:14px;margin:12px 0}
-.callout-step{flex:1;min-width:260px}
-.callout-step span,.callout-net span{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
-.callout-step b{display:block;font-size:15px;margin-top:4px}
-.callout-net{text-align:right;min-width:180px}
-.callout-net b{display:block;font-size:30px;color:var(--gold);line-height:1.1}
-.callout-net span:last-child{font-size:13px;text-transform:none;letter-spacing:0;color:var(--muted)}

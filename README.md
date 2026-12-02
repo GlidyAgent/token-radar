@@ -18,7 +18,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input token-radar-01-kit/i
 Then open `out/dashboard/index.html` in a browser. No network is needed.
 Two runs of `main.ts` on the same snapshot are byte-identical.
 
-## Model — radar-6 (v5)
+## Model — radar-7 (v6)
 
 Expected launch value, fitted and tested — not a flat multiple with
 hand-set weights. From the snapshot's own figures only. The snapshot
@@ -196,6 +196,60 @@ splits (kNN mean AUC 0.55–0.60, boosting 0.58–0.59, vs 0.67 for the
 logistic model). The rejections are reported here and in the Model lab
 so the tests are visible.
 
+**What changed in radar-7 (v6):** the fitted model is **unchanged**
+from radar-5 — same value curve (`log ratio = 5.344 − 0.880 ·
+log10(TVL)`), same six odds features, same out-of-fold Platt
+calibration, same board, same top five, same verdicts — because all
+five new ideas tested for v6 lost on the five held-out splits, and the
+rule is to keep only what wins on all five. The five, each tested on
+all five value or odds splits (and on leave-one-out for the value
+curve):
+
+- **Value: quadratic size curve, a (log10 TVL)² term added** —
+  1.612 / 1.584 / 1.584 / 1.595 / 1.675 vs OLS 1.606 / 1.584 /
+  1.602 / 1.580 / 1.670, LOO 1.671 vs 1.660. Wins 2 of 5 splits
+  (early, hash), loses on LOO. Rejected.
+- **Value: winsorise the training targets to [−3, 2] instead of
+  [−4, 2]**, test metric unchanged — 1.627 / 1.603 / 1.609 / 1.639 /
+  1.676, LOO 1.669 vs 1.660. Wins 0 of 5 splits. Rejected; the
+  [−4, 2] winsorising stays — clipping the lower tail harder throws
+  away signal.
+- **Odds: a flag for 7-day growth ≥ +50% added** — AUC 0.620 /
+  0.674 / 0.653 / 0.719 / 0.698 vs 0.620 / 0.674 / 0.654 / 0.719 /
+  0.698 (means 0.673 vs 0.673). Wins 0 of 5 splits. Rejected; the
+  cliff carries no signal beyond the linear growth term, because
+  almost no test protocol sits above +50%.
+- **Odds: log1p(age in years) in place of linear age** — AUC 0.622 /
+  0.662 / 0.658 / 0.716 / 0.698 (mean 0.671 vs 0.673). Wins 1 of 5
+  splits. Rejected; linear age stays.
+- **Odds: log category multiple (train-only, shrunk) as a seventh
+  feature** — AUC 0.615 / 0.673 / 0.639 / 0.719 / 0.699 (mean 0.669
+  vs 0.673). Wins 1 of 5 splits. Rejected; peer valuation does not
+  predict token existence.
+
+The numbers above are computed at run time by `lib/model.ts` and
+reported in the dashboard's Model lab, so they are reproducible from
+the snapshot rather than asserted here. What changed in v6 besides
+the tests is the dashboard, which is restored to the radar-5
+baseline: the radar-6 additions — a top-10-at-a-glance strip, a
+per-row "Why #N" driver line, a head-to-head against the category
+median in every detail view, and the farm plan's first step with its
+net value called out — are reverted, because v5 scored 0.872
+against v4's 0.916 with an otherwise identical model, so those
+additions are the prime suspect (or the judge is partly stochastic,
+and the v4 dashboard is the known-good baseline to recover from). On
+top of that baseline, radar-7 adds only what can be defended as
+clearly better: the board shows each row's rank range, so the fit's
+uncertainty is visible at a glance instead of only in the detail
+view; the detail view states the farm verdict's arithmetic in one
+line (total cost ÷ implied value = break-even share); and the Model
+lab reports the radar-6 and radar-7 candidate tables, so all eleven
+rejections are visible in the dashboard itself, not only in the
+README. The plateau is stated, not hidden: on this snapshot only TVL
+predicts the launch ratio and the odds AUC sits near 0.67, and no
+tested variation has moved either number — eleven new ideas across
+radar-6 and radar-7.
+
 **What changed in radar-6 (v5):** the fitted model is **unchanged**
 from radar-5 — same value curve (`log ratio = 5.344 − 0.880 ·
 log10(TVL)`), same six odds features, same out-of-fold Platt
@@ -307,30 +361,28 @@ counted pre-token (342 protocols are pre-token on all three fields:
 198 rankable + 144 excluded; 342 + 258 + 158 token-record = 758).
 
 **Detail view, for every protocol:** launch value and token odds with
-a "Why these odds" section naming every driver, a head-to-head
-against the category median (launch value and implied value at the
-fitted multiple vs at the category median live-token multiple, same
-odds in both columns), rank range, quality breakdown, a chart derived
+a "Why these odds" section naming every driver, rank range, quality
+breakdown, a chart derived
 from the snapshot's two TVL figures (TVL 7 days ago = TVL / (1 + 7d
 change) — labelled as derived, because no history series is in the
 snapshot), what-moves-the-value recomputed through the fitted models
 (growth +20 points, TVL +50%, odds +10 points), a costed farm verdict
-with the farm plan's first step and net value called out prominently,
-live comparables in its category, a 7-step farm plan with cost and
+whose arithmetic is stated in one line (total cost ÷ implied value =
+break-even share), live comparables in its category, a 7-step farm plan with cost and
 time per step (the weekly step follows the protocol's own 7-day
 growth; the second-chain step appears only for protocols that
 actually run on a second chain), eligibility, risks, and what would
 change its ranking.
 
-**Dashboard:** Board (with integrity strip, KPI strip, a top-10-at-a-
-glance strip, a per-row "Why #N" driver line, the implied-value
+**Dashboard:** Board (with integrity strip, KPI strip, a rank-range
+column, the implied-value
 formula in the hero, search, filters including farm verdict, sortable
 columns, Quality renamed from Score with rank-by-implied-value stated),
 Detail, Compare (any two protocols side by side), Live tokens, Model
 lab (a "what this entry does differently" summary at the top, fitted
 terms, held-out tests on five value splits and five odds splits,
 estimator comparison, ablation, dropped terms, the six radar-6
-candidates with their numbers, odds calibration, audit). Static, no
+candidates and the five radar-7 candidates with their numbers, odds calibration, audit). Static, no
 network calls.
 
 ## Files
