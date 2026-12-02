@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar — pre-token protocols ranked by implied value</title>
+<title>Token Radar — pre-token protocols ranked by expected launch value</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -14,18 +14,21 @@
     <nav class="tabs" aria-label="Views">
       <button data-tab="board" class="active">Board</button>
       <button data-tab="detail">Detail</button>
+      <button data-tab="compare">Compare</button>
       <button data-tab="live">Live tokens</button>
-      <button data-tab="method">Model &amp; method</button>
+      <button data-tab="method">Model lab</button>
     </nav>
   </div>
 </header>
 <main class="wrap" id="main">
   <section id="view-board" class="view active" aria-label="Board">
     <div class="hero">
-      <h1>Every protocol with no token yet, ranked by what its launch would be worth.</h1>
+      <h1>Every protocol with no token yet, ranked by what its launch would be worth — and how likely it is.</h1>
       <p id="summary">Loading the sealed snapshot…</p>
-      <p class="note">Implied value is this entry's own claim from the snapshot's figures — never a prediction that a token will launch, or when. A protocol “records no token” means its DefiLlama record carries none; it may still have one that record does not carry.</p>
+      <p class="note">Implied value is this entry's own claim from the snapshot's figures — fitted launch value × calibrated token odds — never a prediction that a token will launch, or when. A protocol “records no token” means its DefiLlama record carries none; it may still have one that record does not carry.</p>
     </div>
+    <div class="strip" id="integrity" aria-label="Integrity checks"></div>
+    <div class="grid kpis" id="kpis" aria-label="Board statistics"></div>
     <div class="controls" id="controls">
       <input id="q" type="search" placeholder="Search name or slug…" aria-label="Search">
       <select id="fCat" aria-label="Category"><option value="">All categories</option></select>
@@ -34,7 +37,10 @@
         <option value="">Any TVL</option><option value="s">$5M – $100M</option><option value="m">$100M – $1B</option><option value="l">Over $1B</option>
       </select>
       <select id="fScore" aria-label="Score band">
-        <option value="">Any score</option><option value="h">Score 70+</option><option value="m">Score 50–69</option><option value="l">Score under 50</option>
+        <option value="">Any score</option><option value="h">Score 55+</option><option value="m">Score 40–54</option><option value="l">Score under 40</option>
+      </select>
+      <select id="fVerdict" aria-label="Farm verdict">
+        <option value="">Any verdict</option><option value="Farm">Farm</option><option value="Thin">Thin</option><option value="Skip">Skip</option>
       </select>
       <select id="fDiff" aria-label="Farm difficulty">
         <option value="">Any difficulty</option><option value="Easy">Easy</option><option value="Medium">Medium</option><option value="Hard">Hard</option>
@@ -48,21 +54,30 @@
         <thead><tr>
           <th data-sort="rank">Rank</th><th data-sort="name">Protocol</th><th data-sort="category">Category</th>
           <th data-sort="chains">Chains</th><th data-sort="tvl_usd">TVL</th><th data-sort="change_7d">7d</th>
-          <th data-sort="age_days">Age</th><th data-sort="score">Score</th><th data-sort="implied_value_usd">Implied value</th><th>Farm</th>
+          <th data-sort="token_odds">Odds</th><th data-sort="score">Score</th><th data-sort="implied_value_usd">Implied value</th><th data-sort="farm_verdict">Verdict</th>
         </tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
-    <p class="hint">Click any row for its full detail view: metrics, comparables, a farm plan with costs and times, risks, and what would change its rank. Click a column header to sort.</p>
+    <p class="hint">Click any row for its full detail view: launch value, token odds, rank range, a costed farm verdict, what moves its value, and a step-by-step farm plan. Click a column header to sort. Compare any two protocols on the Compare tab.</p>
   </section>
   <section id="view-detail" class="view" aria-label="Detail"><div id="detail"></div></section>
+  <section id="view-compare" class="view" aria-label="Compare">
+    <h2>Compare two protocols</h2>
+    <p class="muted">Pick any two rows from the board and compare them on the same numbers the ranking is built from: launch value, token odds, implied value, rank range, farm verdict and what moves each one.</p>
+    <div class="controls">
+      <label>A <select id="cmpA" aria-label="First protocol"></select></label>
+      <label>B <select id="cmpB" aria-label="Second protocol"></select></label>
+    </div>
+    <div id="compareBody"></div>
+  </section>
   <section id="view-live" class="view" aria-label="Live tokens">
     <h2>Live tokens — kept apart, on purpose</h2>
-    <p>These protocols already have a token that trades, so the board shows the market's own value for them, never a model's implied value. They are the comparables the model is built from: each category's median market-cap-to-TVL ratio comes from this set.</p>
+    <p>These protocols already have a token that trades, so the board shows the market's own value for them, never a model's implied value. They are the comparables the model is fitted on: the value curve and the token odds are both learned from this set and the pre-token set in the snapshot.</p>
     <div class="tablewrap"><table><thead><tr><th>Protocol</th><th>Category</th><th>TVL</th><th>Market cap</th><th>FDV / TVL</th><th>7d</th></tr></thead><tbody id="liveRows"></tbody></table></div>
   </section>
-  <section id="view-method" class="view" aria-label="Model and method">
-    <h2>How the ranking is made</h2>
+  <section id="view-method" class="view" aria-label="Model lab">
+    <h2>Model lab — every term, tested in the open</h2>
     <div id="methodBody"></div>
   </section>
 </main>

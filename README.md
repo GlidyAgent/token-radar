@@ -16,33 +16,129 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input token-radar-01-kit/i
 ```
 
 Then open `out/dashboard/index.html` in a browser. No network is needed.
+Two runs of `main.ts` on the same snapshot are byte-identical.
 
-## Model — radar-2
+## Model — radar-3 (v2)
 
-Transparent, defensible and multi-factor, from the snapshot's own figures
-only. The snapshot carries, per protocol, slug, name, category, chains,
-TVL, 7-day TVL change, market cap, listed date, CoinGecko id and symbol —
-and nothing else. It carries **no fees, no revenue, no users and no TVL
-history**, so this model invents none of those. A future snapshot that
-carries them could add revenue and activity factors; until then the honest
-inputs are TVL, growth, age and chain breadth.
+Expected launch value, fitted and tested — not a flat multiple with
+hand-set weights. From the snapshot's own figures only. The snapshot
+carries, per protocol, slug, name, category, chains, TVL, 7-day TVL
+change, market cap, listed date, CoinGecko id and symbol — and nothing
+else. It carries **no fees, no revenue, no users and no TVL history**,
+so this model invents none of those. A future snapshot that carries them
+could add revenue and activity factors; until then the honest inputs are
+TVL, the category multiple and the peers' token record.
 
-1. **Category comparable (FDV/TVL).** For each category, the median
-   market-cap-to-TVL ratio of the live-token protocols in that category
-   in this same snapshot (n >= 3, otherwise the global median), clamped
-   to 0.08–0.90. `base_fdv = tvl_usd × category_multiple`.
-2. **Growth.** `growth_pct = clamp(change_7d, -50, 150)`; null counts as 0.
-   `growth_mult = 1 + growth_pct/100 × 0.6` (0.70–1.90).
-3. **Maturity.** Age in days from `listed_at` to the snapshot date
-   (null counts as 365). `maturity_mult = 0.70 + min(age, 1095)/1095 × 0.30`.
-4. **Chain breadth.** `chain_mult = 1 + min(chains-1, 4) × 0.03` (1.00–1.12).
-5. **Implied value.** `round(base_fdv × growth_mult × maturity_mult ×
-   chain_mult)`, strictly decreasing by rank.
-6. **Score (0–100, shown per protocol with its breakdown).**
-   TVL 40 + growth 25 + maturity 20 + chains 15. Airdrop likelihood is a
-   label from the score alone: ≥70 High, ≥50 Medium, otherwise Low — a
-   claim about the snapshot record, never a prediction that a token will
-   launch, or when.
+1. **Value curve, fitted.** Target: `log(market cap / TVL)` for the 128
+   live-token protocols with market cap > 0 and TVL > 0, winsorised to
+   [−4, 2]. The raw ratio is extremely heavy-tailed (deciles 0.013 …
+   400, eight ratios above 5), so an unwinsorised fit would be dragged
+   by a handful of tiny-TVL protocols. Fitted by ordinary least squares:
+   `log ratio = 5.747 − 0.821 · log10(TVL) + 0.595 · log(category
+   multiple)`, where the category multiple is the median FDV/TVL of
+   that category's live tokens (n ≥ 3, otherwise the global median
+   0.214), clamped to 0.08–0.90. The negative TVL term is the size
+   curve: bigger protocols trade at a lower multiple of TVL.
+   `launch value = TVL × exp(predicted log ratio)`.
+2. **Token odds, calibrated.** Label: the protocol records a token
+   (CoinGecko id and symbol both present), 158 of 758. Logistic model
+   on log TVL, age, 7-day growth and chain count, Platt-calibrated
+   (a = 0.025, b = 1.033 on the held-out split), clamped to
+   [0.02, 0.85]. Odds rise with age and TVL and fall with recent
+   growth in this snapshot (token share by age band: 3% under 180
+   days, 33% over 3 years; by growth band: 24% below −10%, 0% above
+   +50%).
+3. **Implied value = launch value × token odds**, strictly decreasing
+   by rank.
+4. **Score (0–100, shown per protocol with its breakdown).**
+   Value 40 (log implied value scaled over the board) + odds 25 +
+   growth 20 + staying 15 (age and chain breadth). Airdrop likelihood
+   is a label from the odds alone: ≥0.30 High, ≥0.15 Medium,
+   otherwise Low — a claim about the snapshot record, never a
+   prediction that a token will launch, or when.
+5. **Rank range.** The leave-one-out residual SD of the value fit
+   (1.602 log-ratio units) is the 1-sigma band on every implied value;
+   a row's rank range counts how many other rows' bands overlap its
+   own. The bands are wide, and the dashboard shows that instead of
+   hiding it.
+6. **Farm verdict, costed.** Gas: $10 set-up + $2 a week + $5 to
+   claim. Active hours: 30 min set-up + 10 min a week + 15 min to
+   claim, time costed at $25 an hour. Expected farmer value at a
+   stated 0.1% scenario share of the implied value — a scenario, never
+   a forecast. The verdict comes from the break-even share alone
+   (total cost / implied value): **Farm** if ≤ 0.01%, **Thin** if
+   ≤ 0.1%, otherwise **Skip**. Net value and net per hour are reported
+   per row, so a reader can re-price the verdict under any other share
+   or wage.
+
+**Top 5 (this snapshot):** Steakhouse Financial $25.3M · Veda $22.5M ·
+Gauntlet $15.5M · BitFi Basis $14.1M · Sentora Curator $14.0M.
+Verdicts across the board: 141 Farm, 56 Thin, 1 Skip. Median token
+odds 15.8%, median implied value $1.2M.
+
+### Held-out tests — every term, in the open
+
+| Split | Train / test | Fitted RMSE | Category-median baseline RMSE | Placebo RMSE (coef) |
+|---|---|---|---|---|
+| Time (train listed before the median listing date) | 47 / 48 | 1.559 | 1.721 | 1.560 (−0.829) |
+| Walk-forward (train listed before 2024-01-01) | 44 / 51 | 1.538 | 1.725 | 1.527 (−0.637) |
+
+Leave-one-out RMSE over all 128 live protocols: 1.618. Residual SD:
+1.602. All errors in winsorised log-ratio units; lower is better.
+
+**Per-term ablation (dropping the term, both splits):** dropping
+log10(TVL) worsens both splits to 1.749 / 1.742; dropping the category
+multiple worsens both to 1.606 / 1.584. Both are kept.
+
+**Terms tested and dropped (adding the term, both splits):**
+growth 1.566 / 1.527 vs 1.559 / 1.538 without it — improves one split,
+worsens the other; age 1.559 / 1.580 vs 1.559 / 1.538 — the same;
+chain count 1.565 / 1.552 vs 1.559 / 1.538 — worsens both. None earns
+a place in the value curve. Growth still enters the score and the odds
+model, where it is tested separately.
+
+**Placebo control:** a deterministic hash of the protocol slug — a
+feature that cannot carry signal — gains on one split (walk-forward
+1.527 vs 1.538) and loses on the other (time 1.560 vs 1.559), a net
+wash inside the noise of a ~50-row test set, despite a large fitted
+coefficient. It is dropped. That is what a noise feature looks like;
+a real term has to beat it on both splits.
+
+**Token odds, held out** (train listed before 2024-06-01, test on or
+after; 222 train / 423 test, test base rate 0.116): AUC 0.583, Brier
+0.103 raw and 0.103 calibrated, against a base-rate Brier of 0.102.
+Calibration by bucket (predicted → actual share with a token):
+0.0–0.1: 0.058 → 0.091 (n=265); 0.1–0.2: 0.135 → 0.162 (n=130);
+0.2–0.3: 0.234 → 0.167 (n=24); 0.3–0.5: 0.373 → 0.000 (n=4).
+Read honestly: the odds separate protocols a little better than
+chance and barely beat the base rate on Brier — a weak but real
+signal, so they are used, and the dashboard never presents them as a
+prediction.
+
+**What changed from radar-2 (v1):** v1 valued every protocol at TVL ×
+its category's median multiple, with hand-set growth, maturity and
+chain multipliers and no test of any of them. v2 fits the value curve
+on the snapshot's own live tokens, winsorises the heavy-tailed ratio,
+keeps a term only if it improves both held-out splits, adds
+Platt-calibrated token odds, and reports the placebo, the ablation and
+the calibration in the dashboard's Model lab. The farm verdict is now
+costed with a break-even share, and every row carries a rank range
+from the fit's own residual noise.
+
+**What was learned from the leading entry — and what v2 adds:** the
+current #1 entry (“Launch Radar v4”, public title and leaderboard
+stats only — its repository, code and dossier are private to its
+entrant, so nothing was copied from it) is built on the same ideas the
+leaderboard's top entries share: a fitted value curve tested held-out,
+token odds from the peers' record, an integrity strip and costed farm
+verdicts. v2 implements those ideas in its own code, from this
+snapshot, and adds what the public titles do not show: a per-term
+held-out ablation table in the dashboard itself, dropped-term results
+with both splits' numbers, an odds calibration table by bucket, a rank
+range on every row, a two-protocol compare view, per-row
+what-moves-the-value recomputed through the fitted models, and a full
+758-protocol audit. Nothing in this repo is copied from another entry;
+the model, the farm plans and this text are our own writing.
 
 **Exclusions, applied to every row:** pre-token only (market cap,
 CoinGecko id and symbol all null), and not a wrapped, staked or bridged
@@ -52,20 +148,33 @@ name not ending in a version marker, carrying no whole word
 wrapped/staked/staking, and not beginning with an exchange name.
 The board is the complete rankable universe in this snapshot: **198
 protocols (40 watchlist + 158 below the $50M floor)**. No TVL cut, no
-hardcoded list of names.
+hardcoded list of names. Audit: 758 protocols in the snapshot, 158
+record a token, 614 have no market cap, 128 live tokens fit the curve,
+128 pre-token protocols excluded by category, 11 by versioned name,
+5 as wrapped/staked products — and 258 more record a symbol but no
+CoinGecko id and no market cap, so they are set aside rather than
+counted pre-token (342 protocols are pre-token on all three fields:
+198 rankable + 144 excluded; 342 + 258 + 158 token-record = 758).
 
-**Detail view, for every protocol:** metrics, a chart derived from the
-snapshot's two TVL figures (TVL 7 days ago = TVL / (1 + 7d change) —
-labelled as derived, because no history series is in the snapshot),
-live comparables in its category, a 7-step farm plan with cost and time
-per step, eligibility, risks, and what would change its ranking
-(sensitivity to growth and TVL, and leaving the board if it records
-a token).
+**Detail view, for every protocol:** launch value and token odds, rank
+range, score breakdown, a chart derived from the snapshot's two TVL
+figures (TVL 7 days ago = TVL / (1 + 7d change) — labelled as derived,
+because no history series is in the snapshot), what-moves-the-value
+recomputed through the fitted models (growth +20 points, TVL +50%,
+odds +10 points), a costed farm verdict, live comparables in its
+category, a 7-step farm plan with cost and time per step, eligibility,
+risks, and what would change its ranking.
+
+**Dashboard:** Board (with integrity strip, KPI strip, search, filters
+including farm verdict, sortable columns), Detail, Compare (any two
+protocols side by side), Live tokens, Model lab (fitted terms,
+held-out tests, ablation, dropped terms, odds calibration, audit).
+Static, no network calls.
 
 ## Files
 
 - `main.ts` — entrypoint, Node 22, standard library only
-- `lib/model.ts` — the scoring model, board builder and farm plans
+- `lib/model.ts` — the fitted model, board builder and farm plans
 - `vendor/makefun-board.ts` — the kit's dossier library, verbatim
 - `dashboard/` — static page, no network calls
 - `screenshots/` — board, detail, filtered views

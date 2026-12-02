@@ -36,3 +36,12 @@ h2{margin:12px 0 6px}h3{margin:12px 0 4px}.panel{padding:14px}.grid{gap:10px;mar
 a{color:var(--accent)}a:visited{color:var(--accent)}
 .method table td,.method table th{white-space:normal}
 @media (max-width:700px){h1{font-size:24px}th,td{padding:8px}}
+
+.strip{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;margin:14px 0}
+.strip-title{font-weight:700;font-size:14px;margin-right:4px}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:13px;color:var(--muted)}
+.chip.ok{color:#052e16;background:var(--green);border-color:var(--green)}
+.chip.bad{color:#fff;background:var(--red);border-color:var(--red)}
+.kpis{margin:14px 0}
+.kpis .stat b{font-size:24px}
+.controls label{font-size:14px;color:var(--muted);display:flex;align-items:center;gap:8px}
