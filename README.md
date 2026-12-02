@@ -18,7 +18,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input token-radar-01-kit/i
 Then open `out/dashboard/index.html` in a browser. No network is needed.
 Two runs of `main.ts` on the same snapshot are byte-identical.
 
-## Model — radar-4 (v3)
+## Model — radar-5 (v4)
 
 Expected launch value, fitted and tested — not a flat multiple with
 hand-set weights. From the snapshot's own figures only. The snapshot
@@ -27,40 +27,53 @@ change, market cap, listed date, CoinGecko id and symbol — and nothing
 else. It carries **no fees, no revenue, no users and no TVL history**,
 so this model invents none of those. A future snapshot that carries them
 could add revenue and activity factors; until then the honest inputs are
-TVL, the category multiple and the peers' token record.
+TVL and the peers' token record.
 
-1. **Value curve, fitted.** Target: `log(market cap / TVL)` for the 128
-   live-token protocols with market cap > 0 and TVL > 0, winsorised to
-   [−4, 2]. The raw ratio is extremely heavy-tailed (deciles 0.013 …
-   400, eight ratios above 5), so an unwinsorised fit would be dragged
-   by a handful of tiny-TVL protocols. Fitted by ordinary least squares:
-   `log ratio = 5.747 − 0.821 · log10(TVL) + 0.595 · log(category
-   multiple)`, where the category multiple is the median FDV/TVL of
-   that category's live tokens (n ≥ 3, otherwise the global median
-   0.214), clamped to 0.08–0.90. The negative TVL term is the size
-   curve: bigger protocols trade at a lower multiple of TVL.
+1. **Value curve, fitted — a pure size curve.** Target:
+   `log(market cap / TVL)` for the 128 live-token protocols with market
+   cap > 0 and TVL > 0, winsorised to [−4, 2]. The raw ratio is extremely
+   heavy-tailed (deciles 0.013 … 400, eight ratios above 5), so an
+   unwinsorised fit would be dragged by a handful of tiny-TVL protocols.
+   Fitted by ordinary least squares:
+   `log ratio = 5.344 − 0.880 · log10(TVL)`, one term besides the
+   intercept. The negative TVL term is the size curve: bigger protocols
+   trade at a lower multiple of TVL.
    `launch value = TVL × exp(predicted log ratio)`.
+   The category multiple was a fitted term in v3 and is **dropped** in
+   v4: under honest held-out evaluation it worsens all five splits (see
+   the dropped-term table below), so it is shown per row as a descriptive
+   comparable — the median FDV/TVL of the category's live tokens, shrunk
+   toward the global median (0.214) with weight 10 — not fitted.
 2. **Token odds, calibrated.** Label: the protocol records a token
    (CoinGecko id and symbol both present), 158 of 758. Logistic model
-   on log TVL, age, 7-day growth, a flag for three or more chains, and
-   a flag for a missing listing date, Platt-calibrated (a = 0.023,
-   b = 1.030 on the first held-out split), clamped to [0.02, 0.85].
+   on log TVL, age, 7-day growth, a flag for three or more chains, a
+   flag for a missing listing date, and log1p of the number of protocols
+   in the category (counted from the training set only),
+   Platt-calibrated on out-of-fold predictions (a = −0.221, b = 0.713 on
+   the first held-out split), clamped to [0.02, 0.85].
    The chain count is not monotone (token rates: 1 chain 17%, 2 chains
    15%, 3+ chains 28%), so the flag carries the signal the raw count
-   dilutes; and protocols with no listing date recorded behave like
-   the oldest protocols (token rate 37% vs 21% overall), so the flag
-   carries that instead of the default one-year age. Odds rise with
-   age and TVL and fall with recent growth in this snapshot (token
-   share by age band: 3% under 180 days, 33% over 3 years; by growth
-   band: 24% below −10%, 0% above +50%).
+   dilutes; protocols with no listing date recorded behave like the
+   oldest protocols (token rate 37% vs 21% overall), so the flag carries
+   that instead of the default one-year age; and small categories record
+   tokens more often (35% in the smallest third of categories by
+   protocol count vs 19% in the largest), so the category-size count
+   carries that. The count is a count, not a rate — it uses no token
+   label, so it cannot leak one — and it improves the held-out AUC on
+   all five splits (mean 0.673 vs 0.649 without it). Odds rise with age
+   and TVL and fall with recent growth and with category size in this
+   snapshot (token share by age band: 3% under 180 days, 33% over 3
+   years; by growth band: 24% below −10%, 0% above +50%).
 3. **Implied value = launch value × token odds**, strictly decreasing
-   by rank. The implied value therefore follows from all three figures
-   the bounty names: TVL (through the fitted launch value), 7-day
-   growth and how long the protocol has run with no token (through the
-   token odds), and the category multiple. Growth and age are
-   deliberately **not** in the launch-value curve — they failed
-   held-out tests there — and they **are** in the implied value,
-   through the odds, where they pass held-out tests.
+   by rank. The implied value therefore follows from the figures the
+   bounty names: TVL (through the fitted launch value), 7-day growth
+   and how long the protocol has run with no token (through the token
+   odds). Growth and age are deliberately **not** in the launch-value
+   curve — they failed held-out tests there — and they **are** in the
+   implied value, through the odds, where they pass held-out tests. The
+   category multiple is shown per row as a comparable, not a model term:
+   it failed held-out tests as a term, and the dashboard says so rather
+   than hiding it.
 4. **Quality score (0–100, shown per protocol with its breakdown, and
    not the ranking key — rank is by implied value alone).**
    Value 40 (log implied value scaled over the board) + odds 25 +
@@ -69,7 +82,7 @@ TVL, the category multiple and the peers' token record.
    otherwise Low — a claim about the snapshot record, never a
    prediction that a token will launch, or when.
 5. **Rank range.** The leave-one-out residual SD of the value fit
-   (1.602 log-ratio units) is the 1-sigma band on every implied value;
+   (1.651 log-ratio units) is the 1-sigma band on every implied value;
    a row's rank range counts how many other rows' bands overlap its
    own. The bands are wide, and the dashboard shows that instead of
    hiding it.
@@ -83,109 +96,141 @@ TVL, the category multiple and the peers' token record.
    per row, so a reader can re-price the verdict under any other share
    or wage.
 
-**Top 5 (this snapshot):** Defi Saver Asset Management $15.6M ·
-Steakhouse Financial $14.8M · Veda $13.5M · Sentora Curator $11.6M ·
-Polymarket International $10.8M. Verdicts across the board: 115 Farm,
-82 Thin, 1 Skip. Median token odds 10.4%, median implied value $837K.
-The new #1, Defi Saver Asset Management, is ranked first on its token
-odds (46.0%): it records no listing date, and protocols with no date
-record a token 37% of the time against 21% overall, on 4 chains, with
-a $276M TVL. Its detail view says exactly that, driver by driver, so
-the ranking can be checked rather than taken on trust.
+**Top 5 (this snapshot):** Defi Saver Asset Management $19.8M ·
+Polymarket International $16.0M · Steakhouse Financial $15.4M ·
+Veda $14.5M · Sentora Curator $12.5M. Verdicts across the board: 131
+Farm, 66 Thin, 1 Skip. Median token odds 12.0%, median implied value
+$1.03M. The new #1, Defi Saver Asset Management, is ranked first on its
+token odds (57.6%): it records no listing date, and protocols with no
+date record a token 37% of the time against 21% overall; its category
+(CDP Manager) holds only 2 protocols, and small categories record
+tokens more often (35% vs 19%); on 4 chains, with a $276M TVL. Its
+detail view says exactly that, driver by driver, so the ranking can be
+checked rather than taken on trust.
 
 ### Held-out tests — every term, in the open
 
 | Split | Train / test | Fitted RMSE | Category-median baseline RMSE | Placebo RMSE (coef) |
 |---|---|---|---|---|
-| Time (train listed before the median listing date) | 47 / 48 | 1.559 | 1.721 | 1.560 (−0.829) |
-| Walk-forward (train listed before 2024-01-01) | 44 / 51 | 1.538 | 1.725 | 1.527 (−0.637) |
-| Early (train listed before 2023-01-01; only 24 live protocols train it) | 24 / 71 | 1.607 | 1.780 | — |
+| Time (train listed before the median listing date) | 47 / 48 | 1.606 | 1.851 | 1.588 (−0.923) |
+| Walk-forward (train listed before 2024-01-01) | 44 / 51 | 1.584 | 1.838 | 1.559 (−0.768) |
+| Early (train listed before 2023-01-01; only 24 live protocols train it) | 24 / 71 | 1.602 | 1.844 | 1.737 (−2.681) |
+| Slug-hash (all live protocols, incl. no listing date) | 77 / 51 | 1.580 | 1.832 | 1.570 (−0.284) |
+| Second slug-hash (all live protocols) | 89 / 39 | 1.670 | 1.859 | 1.663 (−0.425) |
 
-Leave-one-out RMSE over all 128 live protocols: 1.618. Residual SD:
-1.602. All errors in winsorised log-ratio units; lower is better.
+Leave-one-out RMSE over all 128 live protocols: 1.660. Residual SD:
+1.651. All errors in winsorised log-ratio units; lower is better.
+
+**One evaluation fix matters for reading these numbers.** v3's split
+tests computed the category multiples from all live protocols, so a
+test protocol's own ratio leaked into its own feature and flattered the
+reported RMSE (v3 reported 1.559 / 1.538 on the two main splits). v4
+computes every multiple from the training set only inside a split, and
+from the other 127 protocols inside a leave-one-out fold — and v3's own
+features re-evaluated that way score 1.695 / 1.676, not 1.559 / 1.538.
+The numbers above are the honest ones.
 
 **Estimator comparison:** median (L1) regression by iteratively
-reweighted least squares was tested against OLS on the same three
-splits and on leave-one-out. It gains on the time and walk-forward
-splits (1.524 / 1.485 vs 1.559 / 1.538) and loses on the early split
-(1.761 vs 1.607) and on LOO (1.633 vs 1.618), so OLS is kept — the L1
-gains are inside the noise of a ~50-row test set, and the comparison
-is reported in the dashboard's Model lab rather than hidden.
+reweighted least squares was tested against OLS on the same five
+splits and on leave-one-out. It gains a little on three splits
+(1.598 / 1.579 / 1.577 vs 1.606 / 1.584 / 1.580) and loses on the early
+split, the second hash split and LOO (1.742 / 1.674 / 1.663 vs 1.602 /
+1.670 / 1.660), so OLS is kept — the L1 gains are inside the noise of a
+~50-row test set, and the comparison is reported in the dashboard's
+Model lab rather than hidden.
 
-**Per-term ablation (dropping the term, both splits):** dropping
-log10(TVL) worsens both splits to 1.749 / 1.742; dropping the category
-multiple worsens both to 1.606 / 1.584. Both are kept.
+**Per-term ablation (dropping the term, every split):** dropping
+log10(TVL) worsens every split to 1.783–1.842. It is kept.
 
-**Terms tested and dropped (adding the term, both splits):**
-growth 1.566 / 1.527 vs 1.559 / 1.538 without it — improves one split,
-worsens the other; age 1.559 / 1.580 vs 1.559 / 1.538 — the same;
-chain count 1.565 / 1.552 vs 1.559 / 1.538 — worsens both. None earns
-a place in the value curve. Growth still enters the score and the odds
-model, where it is tested separately.
+**Terms tested and dropped (adding the term, all five splits):**
+log(category multiple) 1.688 / 1.669 / 1.638 / 1.649 / 1.711 vs
+1.606 / 1.584 / 1.602 / 1.580 / 1.670 without it — worsens all five
+splits, dropped; growth 1.625 / 1.588 / 1.890 / 1.570 / 1.680 —
+improves one split, worsens the rest; age 1.615 / 1.694 / 1.894 /
+1.587 / 1.667 — the same; chain count 1.615 / 1.603 / 1.630 / 1.585 /
+1.670 — worsens all five. None earns a place in the value curve.
+Growth still enters the score and the odds model, where it is tested
+separately. The category multiple still enters the dashboard as a
+descriptive comparable per row — just not the fit.
 
 **Placebo control:** a deterministic hash of the protocol slug — a
-feature that cannot carry signal — gains on one split (walk-forward
-1.527 vs 1.538) and loses on the other (time 1.560 vs 1.559), a net
+feature that cannot carry signal — gains a hair on four splits (by
+0.01–0.03) and loses badly on the early split (1.737 vs 1.602), a net
 wash inside the noise of a ~50-row test set, despite a large fitted
 coefficient. It is dropped. That is what a noise feature looks like;
-a real term has to beat it on both splits.
+a real term has to beat it on the splits that matter, and the TVL term
+does — dropping it worsens every split to 1.78–1.84.
 
-**Token odds, held out on four splits:**
+**Token odds, held out on five splits:**
 
 | Split | Train / test | Base rate | AUC | Brier (raw / calibrated / base rate) |
 |---|---|---|---|---|
-| Train listed before 2024-06-01, test on/after | 222 / 423 | 0.116 | 0.587 | 0.103 / 0.103 / 0.102 |
-| Train listed before 2023-06-01, test on/after | 123 / 522 | 0.144 | 0.650 | 0.134 / 0.135 / 0.123 |
-| Train listed before 2025-01-01, test on/after | 322 / 323 | 0.111 | 0.617 | 0.099 / 0.100 / 0.099 |
-| Slug-hash split (all 758, incl. no listing date) | 386 / 372 | 0.215 | 0.706 | 0.152 / 0.153 / 0.169 |
+| Train listed before 2024-06-01, test on/after | 222 / 423 | 0.116 | 0.620 | 0.103 / 0.103 / 0.102 |
+| Train listed before 2023-06-01, test on/after | 123 / 522 | 0.144 | 0.674 | 0.132 / 0.127 / 0.123 |
+| Train listed before 2025-01-01, test on/after | 322 / 323 | 0.111 | 0.654 | 0.098 / 0.097 / 0.099 |
+| Slug-hash split (all 758, incl. no listing date) | 386 / 372 | 0.215 | 0.719 | 0.150 / 0.150 / 0.169 |
+| Second slug-hash split (all 758, incl. no listing date) | 474 / 284 | 0.176 | 0.698 | 0.133 / 0.132 / 0.145 |
 
 Calibration by bucket on the first split (predicted → actual share
-with a token): 0.0–0.1: 0.059 → 0.099 (n=263); 0.1–0.2: 0.136 →
-0.128 (n=141); 0.2–0.3: 0.227 → 0.313 (n=16); 0.3–0.5: 0.380 →
-0.000 (n=3). Read honestly: the odds separate protocols modestly on
-the time splits (AUC 0.59–0.65) and clearly on the hash split (AUC
-0.71), and beat the base rate on Brier on the hash split while tying
-it on the time splits — a weak-to-real signal, so they are used, and
-the dashboard never presents them as a prediction.
+with a token): 0.0–0.1: 0.071 → 0.044 (n=113); 0.1–0.2: 0.143 →
+0.139 (n=237); 0.2–0.3: 0.243 → 0.143 (n=63); 0.3–0.5: 0.340 →
+0.200 (n=10). Read honestly: the odds separate protocols modestly on
+the time splits (AUC 0.62–0.67) and clearly on the hash splits (AUC
+0.70–0.72), and beat the base rate on Brier on both hash splits and the
+third time split, tie it on the first, and lose by 0.004 on the second —
+a weak-to-real signal, so they are used, and the dashboard never
+presents them as a prediction. The top buckets over-predict, because so
+few protocols sit there.
 
 **A per-category token rate was tested and rejected.** Computed from
 the whole snapshot it looked like a large win (AUC 0.74), but computed
 from the training set only — the honest way, since a test protocol's
 own label must not enter its own feature — it collapsed below the
 base model (AUC 0.50, Brier 0.135 vs 0.102). It was leakage, and it is
-not used. The rejection is reported here and in the Model lab so the
-test is visible.
+not used. A per-category live-token count was tested the same way and
+also rejected: it is label-derived and it hurts (mean AUC 0.63 vs
+0.67). K-nearest-neighbour peer odds and a stump-boosted ensemble were
+tested too and rejected — both lose to the logistic model on the time
+splits (kNN mean AUC 0.55–0.60, boosting 0.58–0.59, vs 0.67 for the
+logistic model). The rejections are reported here and in the Model lab
+so the tests are visible.
 
-**What changed from radar-3 (v2):** v2 fitted the value curve, added
-calibrated token odds and reported the placebo, the ablation and the
-calibration. v3 keeps the value curve and tests it on a third (early)
-split and against median regression, which it does not adopt; it
-rebuilds the token odds on five features — log TVL, age, growth, a
-three-or-more-chains flag and a missing-listing-date flag — and tests
-them on four splits instead of one; it fixes the farm plan's
-second-chain step, which told single-chain protocols to repeat a
-deposit “on the same chain as well”, and makes the weekly step follow
-the protocol's own 7-day growth; it renames the score to Quality and
-says plainly that rank is by implied value alone; and it explains
-every row's odds in its detail view, driver by driver. A per-category
-token rate was tested and rejected as leakage — see above.
+**What changed in radar-5 (v4):** v3 fitted the value curve on TVL
+and the category multiple, tested it on three splits, and rebuilt the
+token odds on five features tested on four splits. v4 makes three
+changes, all driven by held-out tests. First, it fixes a leak in its
+own evaluation: v3's value splits computed the category multiples from
+all live protocols, so a test protocol's own ratio entered its own
+feature; v4 computes them from the training set only, and v3's reported
+RMSEs (1.559 / 1.538) re-evaluate honestly at 1.695 / 1.676. Second,
+under that honest evaluation the category multiple worsens all five
+value splits, so v4 drops it from the curve — the launch value is now a
+pure size curve, log ratio = 5.344 − 0.880 · log10(TVL) — and tests the
+curve on five splits instead of three. Third, it adds a sixth odds
+feature, log1p of the number of protocols in the category, which
+improves the held-out AUC on all five odds splits, and calibrates the
+odds on out-of-fold predictions instead of the training set. It also
+tests and rejects k-nearest-neighbour peer odds, a stump-boosted
+ensemble and a per-category live-token count. The farm plans, the
+quality score and the rank ranges are unchanged.
 
-**What was learned from the leading entry — and what v3 adds:** the
+**What was learned from the leading entry — and what v4 adds:** the
 current #1 entry (“Launch Radar v4”, public title and leaderboard
 stats only — its repository, code and dossier are private to its
 entrant, so nothing was copied from it) is built on the same ideas the
 leaderboard's top entries share: a fitted value curve tested held-out,
 token odds from the peers' record, an integrity strip and costed farm
-verdicts. v3 implements those ideas in its own code, from this
+verdicts. v4 implements those ideas in its own code, from this
 snapshot, and adds what the public titles do not show: a per-term
 held-out ablation table in the dashboard itself, dropped-term results
-with both splits' numbers, a third value split and a
-median-regression comparison, an odds model tested on four splits with
+with all five splits' numbers, a fourth and fifth value split and a
+median-regression comparison, an odds model tested on five splits with
 a calibration table by bucket, a rank range on every row, a
 two-protocol compare view, per-row what-moves-the-value recomputed
-through the fitted models, per-row odds drivers, and a full
-758-protocol audit. Nothing in this repo is copied from another entry;
-the model, the farm plans and this text are our own writing.
+through the fitted models, per-row odds drivers, a full
+758-protocol audit — and a correction of its own earlier evaluation,
+reported rather than hidden. Nothing in this repo is copied from another
+entry; the model, the farm plans and this text are our own writing.
 
 **Exclusions, applied to every row:** pre-token only (market cap,
 CoinGecko id and symbol all null), and not a wrapped, staked or bridged
@@ -219,7 +264,7 @@ risks, and what would change its ranking.
 formula in the hero, search, filters including farm verdict, sortable
 columns, Quality renamed from Score with rank-by-implied-value stated),
 Detail, Compare (any two protocols side by side), Live tokens, Model
-lab (fitted terms, held-out tests on three value splits and four odds
+lab (fitted terms, held-out tests on five value splits and five odds
 splits, estimator comparison, ablation, dropped terms, odds calibration,
 audit). Static, no network calls.
 
