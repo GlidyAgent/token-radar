@@ -25,7 +25,7 @@
     <div class="hero">
       <h1>Every protocol with no token yet, ranked by what its launch would be worth — and how likely it is.</h1>
       <p id="summary">Loading the sealed snapshot…</p>
-      <p class="note">Implied value is this entry's own claim from the snapshot's figures — fitted launch value × calibrated token odds — never a prediction that a token will launch, or when. A protocol “records no token” means its DefiLlama record carries none; it may still have one that record does not carry.</p>
+      <p class="note">Implied value = TVL × fitted multiple (TVL, category) × token odds (age, 7-day growth, TVL, chains). It is this entry's own claim from the snapshot's figures — never a prediction that a token will launch, or when. A protocol “records no token” means its DefiLlama record carries none; it may still have one that record does not carry.</p>
     </div>
     <div class="strip" id="integrity" aria-label="Integrity checks"></div>
     <div class="grid kpis" id="kpis" aria-label="Board statistics"></div>
@@ -36,8 +36,8 @@
       <select id="fTvl" aria-label="TVL band">
         <option value="">Any TVL</option><option value="s">$5M – $100M</option><option value="m">$100M – $1B</option><option value="l">Over $1B</option>
       </select>
-      <select id="fScore" aria-label="Score band">
-        <option value="">Any score</option><option value="h">Score 55+</option><option value="m">Score 40–54</option><option value="l">Score under 40</option>
+      <select id="fScore" aria-label="Quality band">
+        <option value="">Any quality</option><option value="h">Quality 55+</option><option value="m">Quality 40–54</option><option value="l">Quality under 40</option>
       </select>
       <select id="fVerdict" aria-label="Farm verdict">
         <option value="">Any verdict</option><option value="Farm">Farm</option><option value="Thin">Thin</option><option value="Skip">Skip</option>
@@ -54,12 +54,12 @@
         <thead><tr>
           <th data-sort="rank">Rank</th><th data-sort="name">Protocol</th><th data-sort="category">Category</th>
           <th data-sort="chains">Chains</th><th data-sort="tvl_usd">TVL</th><th data-sort="change_7d">7d</th>
-          <th data-sort="token_odds">Odds</th><th data-sort="score">Score</th><th data-sort="implied_value_usd">Implied value</th><th data-sort="farm_verdict">Verdict</th>
+          <th data-sort="token_odds">Odds</th><th data-sort="score">Quality</th><th data-sort="implied_value_usd">Implied value</th><th data-sort="farm_verdict">Verdict</th>
         </tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
-    <p class="hint">Click any row for its full detail view: launch value, token odds, rank range, a costed farm verdict, what moves its value, and a step-by-step farm plan. Click a column header to sort. Compare any two protocols on the Compare tab.</p>
+    <p class="hint">Rank is by implied value alone. Quality is a separate 0–100 read on value, odds, growth and staying power, so a lower-ranked row can score higher on quality. Click any row for its full detail view: launch value, token odds and what drives them, rank range, a costed farm verdict, what moves its value, and a step-by-step farm plan. Click a column header to sort. Compare any two protocols on the Compare tab.</p>
   </section>
   <section id="view-detail" class="view" aria-label="Detail"><div id="detail"></div></section>
   <section id="view-compare" class="view" aria-label="Compare">

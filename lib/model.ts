@@ -1,4 +1,4 @@
-// Token Radar — model v3 ("radar-3").
+// Token Radar — model v4 ("radar-4").
 // Reads the sealed DefiLlama snapshot and ranks every rankable pre-token
 // protocol by expected launch value: fitted launch value x token odds.
 // Written for token-radar-01. Everything below is derived at run time
@@ -18,36 +18,65 @@
 // (deciles 0.013 … 400), so an unwinsorised fit is dragged by a handful
 // of tiny-TVL protocols with ratios over 100; winsorising is the honest
 // fix, and it is reported as such, with the unwinsorised baseline shown.
-// Features (all from the snapshot): intercept, 7-day growth / 100,
-// log10(TVL), log(category median FDV/TVL). Fitted by ordinary least
-// squares on the normal equations.
+// Features (all from the snapshot): intercept, log10(TVL),
+// log(category median FDV/TVL). Fitted by ordinary least squares on the
+// normal equations.
 // Terms are kept only if dropping them makes BOTH held-out splits worse:
 // the time split (train listed before the median listing date, test on
-// or after it) and the walk-forward split (train listed before
-// 2024-01-01, test on or after it). Only log10(TVL) and the category
-// multiple earn a place: dropping either worsens both splits by 0.06–0.20.
-// Growth, age and chain count were tested and DROPPED from the value
-// curve — dropping growth improves the time split and worsens walk-forward
-// by 0.01, dropping age improves one split and worsens the other, dropping
-// chains worsens both splits by 0.01 — all inside the noise of a ~48-row
-// test set, so none earns a place. Growth still enters the score and the
-// odds model, where it is tested separately. A placebo term (a deterministic
+// or after it), the walk-forward split (train listed before 2024-01-01,
+// test on or after it), and a third early split (train listed before
+// 2023-01-01, test on or after it; only 24 live protocols train it, so
+// it is reported, not decisive). Only log10(TVL) and the category
+// multiple earn a place: dropping either worsens both main splits by
+// 0.06–0.20. Growth, age and chain count were tested and DROPPED from
+// the value curve — dropping growth improves the time split and worsens
+// walk-forward by 0.01, dropping age improves one split and worsens the
+// other, dropping chains worsens both splits by 0.01 — all inside the
+// noise of a ~48-row test set, so none earns a place. Growth still moves
+// the implied value: through the token odds and the quality score, where
+// it is tested separately (see TOKEN ODDS). A placebo term (a deterministic
 // hash of the slug, a feature that cannot carry signal) is fitted the same
 // way and reported: it gains on one split and loses on the other, a net
 // wash inside the noise, and is dropped.
+// Estimator: median (L1) regression by IRLS was tested against OLS on all
+// three splits and on leave-one-out. It gains on the time and walk-forward
+// splits (1.524/1.485 vs 1.559/1.538) and loses on the early split
+// (1.761 vs 1.607) and on LOO (1.633 vs 1.618), so OLS is kept — the L1
+// gains are inside the noise of a ~50-row test set, and the comparison is
+// reported in the Model lab rather than hidden.
 // Also reported: leave-one-out RMSE over all 128 live protocols, and the
-// category-median baseline on both splits (the v1 model, for comparison).
-// Launch value for a pre-token protocol = TVL x exp(predicted log ratio).
+// category-median baseline on both main splits (the v1 model, for
+// comparison). Launch value for a pre-token protocol = TVL x exp(predicted
+// log ratio).
 //
 // TOKEN ODDS — peer-record probability, calibrated, held-out checked
 // Label: the protocol records a token (gecko_id and symbol both present),
 // 158 of 758 in this snapshot. Features: log10(TVL), age in years,
-// 7-day growth / 100, chain count — standardised on the training set,
-// fitted by logistic gradient descent (4,000 steps, lr 0.05, L2 0.005),
-// then Platt-calibrated (a + b x logit) on the training set.
-// Held out on the same time rule (train listed before 2024-06-01, test
-// on or after): AUC, Brier score raw and calibrated, and the base-rate
-// Brier, plus a calibration table (predicted bucket vs actual share).
+// 7-day growth / 100, a flag for three or more chains, and a flag for a
+// missing listing date — standardised on the training set, fitted by
+// logistic gradient descent (4,000 steps, lr 0.05, L2 0.005), then
+// Platt-calibrated (a + b x logit) on the training set.
+// Why these features: the chain count is not monotone (token rates by
+// chain count: 1 chain 17%, 2 chains 15%, 3+ chains 25–31%), so the
+// three-or-more flag carries the signal the raw count dilutes; and
+// protocols whose listing date is not recorded behave like the oldest
+// protocols (token rate 37% vs 21% overall), so the flag carries that
+// instead of the default one-year age. Both flags improve the held-out
+// AUC on three of four splits and the hash split by more; the Brier
+// score is tied on the time splits. The full four-split table is in the
+// Model lab.
+// A per-category token rate was tested and REJECTED: computed from the
+// whole snapshot it looked like a large win (AUC 0.74), but computed from
+// the training set only — the honest way, since a test protocol's own
+// label must not enter its own feature — it collapsed below the base
+// model (AUC 0.50, Brier 0.135 vs 0.102). It was leakage, and it is not
+// used. That test is reported in the README so the rejection is visible.
+// Held out on four splits: train listed before 2024-06-01, before
+// 2023-06-01, before 2025-01-01 (test on or after each), and a slug-hash
+// split over all 758 protocols (the only split that includes protocols
+// with no listing date). AUC, Brier raw and calibrated, and the base-rate
+// Brier are reported per split, plus a calibration table (predicted
+// bucket vs actual share) for the first split.
 // The raw logistic overstates odds for newer protocols, so only the
 // Platt-calibrated odds are ever used, clamped to [0.02, 0.85].
 // Odds are a peer-record statement — "protocols like this one record a
@@ -57,7 +86,14 @@
 // by growth band: 24% below -10%, 0% above +50%), and the model says so.
 //
 // IMPLIED VALUE = launch value x token odds, strictly decreasing by rank.
-// Score (0-100, shown per row with its breakdown): value 40 (log implied
+// The implied value therefore follows from all three figures the bounty
+// names: TVL (through the fitted launch value), 7-day growth and how
+// long the protocol has run with no token (through the token odds), and
+// the category multiple. Growth and age are deliberately NOT in the
+// launch-value curve — they failed held-out tests there — and they ARE
+// in the implied value, through the odds, where they pass held-out tests.
+// Quality score (0-100, shown per row with its breakdown, and NOT the
+// ranking key — rank is by implied value alone): value 40 (log implied
 // value scaled over the board) + odds 25 + growth 20 + staying 15
 // (age and chain breadth). Airdrop likelihood is a label from the odds
 // alone: >= 0.30 High, >= 0.15 Medium, otherwise Low.
@@ -146,7 +182,7 @@ export const MODEL: ModelConstants = {
   thin_breakeven_pct: 0.1,
 };
 
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 export const LIVE_ROWS = 24;
 
 export interface FarmStep {
@@ -287,6 +323,17 @@ export interface HeldOutTest {
   placebo_coef: number;
 }
 
+export interface OddsSplit {
+  name: string;
+  train_n: number;
+  test_n: number;
+  test_base_rate: number;
+  auc: number;
+  brier_raw: number;
+  brier_calibrated: number;
+  brier_base: number;
+}
+
 export interface OddsTest {
   train_n: number;
   test_n: number;
@@ -298,6 +345,17 @@ export interface OddsTest {
   platt_a: number;
   platt_b: number;
   calibration: { bucket: string; n: number; predicted: number; actual: number }[];
+  /** Held-out results on four splits; the fields above are splits[0]. */
+  splits: OddsSplit[];
+}
+
+export interface EstimatorComparison {
+  method_kept: string;
+  ols_rmse: number[];
+  l1_rmse: number[];
+  ols_loo: number;
+  l1_loo: number;
+  note: string;
 }
 
 export interface FitReport {
@@ -307,6 +365,8 @@ export interface FitReport {
   loo_rmse: number;
   time_split: HeldOutTest;
   walk_forward: HeldOutTest;
+  early_split: HeldOutTest;
+  estimator: EstimatorComparison;
   odds: OddsTest;
 }
 
@@ -328,6 +388,17 @@ export interface IntegrityCheck {
   pass: boolean;
 }
 
+export interface OddsContext {
+  /** Share of protocols with no listing date that record a token. */
+  no_date_rate: number;
+  /** Share of all protocols that record a token. */
+  overall_rate: number;
+  /** Share of protocols on 3+ chains that record a token. */
+  chains3_rate: number;
+  /** Share of protocols on fewer than 3 chains that record a token. */
+  chains_lt3_rate: number;
+}
+
 export interface RadarData {
   as_of: string;
   source: string;
@@ -347,6 +418,7 @@ export interface RadarData {
   verdict_counts: { Farm: number; Thin: number; Skip: number };
   median_odds: number;
   median_implied_usd: number;
+  odds_context: OddsContext;
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -422,6 +494,27 @@ export function ols(x: number[][], y: number[]): number[] {
   }
   for (let a = 0; a < k; a++) ata[a]![a]! += 1e-9;
   return solveLinear(ata, atb);
+}
+
+/** Median (L1) regression by iteratively reweighted least squares.
+ * Used only as a tested comparison against OLS, never as the kept fit. */
+export function irls(x: number[][], y: number[], iters = 40): number[] {
+  let beta = ols(x, y);
+  for (let it = 0; it < iters; it++) {
+    const w = x.map((r, i) => 1 / Math.max(Math.abs(dot(beta, r) - y[i]!), 0.1));
+    const k = x[0]!.length;
+    const ata: number[][] = Array.from({ length: k }, () => new Array<number>(k).fill(0));
+    const atb: number[] = new Array<number>(k).fill(0);
+    for (let i = 0; i < x.length; i++) {
+      for (let a = 0; a < k; a++) {
+        atb[a]! += w[i]! * x[i]![a]! * y[i]!;
+        for (let b2 = 0; b2 < k; b2++) ata[a]![b2]! += w[i]! * x[i]![a]! * x[i]![b2]!;
+      }
+    }
+    for (let a = 0; a < k; a++) ata[a]![a]! += 1e-9;
+    beta = solveLinear(ata, atb);
+  }
+  return beta;
 }
 
 function dot(a: number[], b: number[]): number {
@@ -553,6 +646,11 @@ function valueSplits(live: SnapshotProtocol[]): SplitResult[] {
       train: live.filter((p) => p.listed_at !== null && p.listed_at! < '2024-01-01'),
       test: live.filter((p) => p.listed_at !== null && p.listed_at! >= '2024-01-01'),
     },
+    {
+      name: 'early split (train listed before 2023-01-01, test on/after; only 24 live protocols train it)',
+      train: live.filter((p) => p.listed_at !== null && p.listed_at! < '2023-01-01'),
+      test: live.filter((p) => p.listed_at !== null && p.listed_at! >= '2023-01-01'),
+    },
   ];
 }
 
@@ -562,7 +660,7 @@ function fitValueTests(
   global: number,
   model: ModelConstants,
   asOf: string,
-): { beta: number[]; residualSd: number; looRmse: number; time: HeldOutTest; walk: HeldOutTest } {
+): { beta: number[]; residualSd: number; looRmse: number; time: HeldOutTest; walk: HeldOutTest; early: HeldOutTest; estimator: EstimatorComparison } {
   const xAll = live.map((p) => valueFeatures(p, byCategory, global, model));
   const yAll = live.map((p) => valueTarget(p, model));
   const beta = ols(xAll, yAll);
@@ -642,7 +740,37 @@ function fitValueTests(
   }
   tests[0]!.dropped_terms = dropped;
   tests[1]!.dropped_terms = dropped;
-  return { beta, residualSd: round3(residualSd), looRmse: round3(looRmse), time: tests[0]!, walk: tests[1]! };
+  tests[2]!.dropped_terms = dropped;
+  // Estimator comparison: median (L1) regression by IRLS against OLS, on
+  // the same three splits and on leave-one-out. L1 gains on the time and
+  // walk-forward splits and loses on the early split and on LOO, so OLS
+  // is kept; the comparison is reported, not hidden.
+  const olsRmse = [tests[0]!.fit_rmse, tests[1]!.fit_rmse, tests[2]!.fit_rmse];
+  const l1Rmse: number[] = [];
+  for (const split of splits) {
+    const xTr = split.train.map((p) => valueFeatures(p, byCategory, global, model));
+    const yTr = split.train.map((p) => valueTarget(p, model));
+    const xTe = split.test.map((p) => valueFeatures(p, byCategory, global, model));
+    const yTe = split.test.map((p) => valueTarget(p, model));
+    l1Rmse.push(round3(rmseOf(irls(xTr, yTr), xTe, yTe)));
+  }
+  let l1LooSq = 0;
+  for (let i = 0; i < live.length; i++) {
+    const xi = xAll.filter((_, j) => j !== i);
+    const yi = yAll.filter((_, j) => j !== i);
+    const bi = irls(xi, yi);
+    const d = dot(bi, xAll[i]!) - yAll[i]!;
+    l1LooSq += d * d;
+  }
+  const estimator: EstimatorComparison = {
+    method_kept: 'OLS (ordinary least squares)',
+    ols_rmse: olsRmse,
+    l1_rmse: l1Rmse,
+    ols_loo: round3(looRmse),
+    l1_loo: round3(Math.sqrt(l1LooSq / live.length)),
+    note: 'Median (L1) regression gains on the time and walk-forward splits and loses on the early split and on leave-one-out, so OLS is kept — the L1 gains are inside the noise of a ~50-row test set.',
+  };
+  return { beta, residualSd: round3(residualSd), looRmse: round3(looRmse), time: tests[0]!, walk: tests[1]!, early: tests[2]!, estimator };
 }
 
 // ---- Token odds: logistic + Platt calibration -------------------------
@@ -650,7 +778,12 @@ function fitValueTests(
 function oddsFeatures(p: SnapshotProtocol, asOf: string, model: ModelConstants): number[] {
   const age = ageDays(asOf, p.listed_at);
   const ageYrs = age === null ? 1 : age / 365;
-  return [Math.log10(Math.max(p.tvl_usd, 1)), ageYrs, growthPct(p, model) / 100, Math.min(p.chains.length, 8)];
+  // Chain count is not monotone in the token rate (1 chain 17%, 2 chains
+  // 15%, 3+ chains 25–31%), so the three-or-more flag carries the signal
+  // the raw count dilutes. A missing listing date is its own flag:
+  // protocols with no date recorded behave like the oldest protocols
+  // (token rate 37% vs 21% overall) instead of the default one-year age.
+  return [Math.log10(Math.max(p.tvl_usd, 1)), ageYrs, growthPct(p, model) / 100, p.chains.length >= 3 ? 1 : 0, age === null ? 1 : 0];
 }
 
 interface LogisticModel {
@@ -733,10 +866,59 @@ function aucScore(probs: number[], labels: number[]): number {
 
 function fitOdds(snapshot: Snapshot, model: ModelConstants): { model: LogisticModel; test: OddsTest } {
   const asOf = snapshot.as_of;
-  const train = snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at! < '2024-06-01');
-  const test = snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at! >= '2024-06-01');
   const labels = (ps: SnapshotProtocol[]) => ps.map((p) => (hasTokenRecord(p) ? 1 : 0));
   const rows = (ps: SnapshotProtocol[]) => ps.map((p) => oddsFeatures(p, asOf, model));
+  const slugHash = (slug: string): number => slug.charCodeAt(0);
+  // Four held-out splits. The first three are time splits over protocols
+  // with a listing date; the hash split covers all 758 protocols,
+  // including the ones with no listing date — the only split that can
+  // test the missing-date flag.
+  const splitDefs: { name: string; train: SnapshotProtocol[]; test: SnapshotProtocol[] }[] = [
+    {
+      name: 'train listed before 2024-06-01, test on/after',
+      train: snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at! < '2024-06-01'),
+      test: snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at! >= '2024-06-01'),
+    },
+    {
+      name: 'train listed before 2023-06-01, test on/after',
+      train: snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at! < '2023-06-01'),
+      test: snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at! >= '2023-06-01'),
+    },
+    {
+      name: 'train listed before 2025-01-01, test on/after',
+      train: snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at! < '2025-01-01'),
+      test: snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at! >= '2025-01-01'),
+    },
+    {
+      name: 'slug-hash split (all 758 protocols, incl. no listing date)',
+      train: snapshot.protocols.filter((p) => (slugHash(p.slug) + p.slug.length) % 2 === 0),
+      test: snapshot.protocols.filter((p) => (slugHash(p.slug) + p.slug.length) % 2 === 1),
+    },
+  ];
+  const splitResults: OddsSplit[] = splitDefs.map((split) => {
+    const fit = fitLogistic(rows(split.train), labels(split.train));
+    const trainProbs = logisticPredict(fit, rows(split.train));
+    const platt = fitPlatt(trainProbs, labels(split.train));
+    const testProbs = logisticPredict(fit, rows(split.test));
+    const testCal = testProbs.map((p) => applyPlatt(p, platt.a, platt.b));
+    const yTe = labels(split.test);
+    const baseRate = yTe.reduce((s, v) => s + v, 0) / yTe.length;
+    const brier = (ps: number[]) => ps.reduce((s, p, i) => s + (p - yTe[i]!) ** 2, 0) / yTe.length;
+    const baseBrier = yTe.reduce((s, y) => s + (baseRate - y) ** 2, 0) / yTe.length;
+    return {
+      name: split.name,
+      train_n: split.train.length,
+      test_n: split.test.length,
+      test_base_rate: round3(baseRate),
+      auc: round3(aucScore(testCal, yTe)),
+      brier_raw: round3(brier(testProbs)),
+      brier_calibrated: round3(brier(testCal)),
+      brier_base: round3(baseBrier),
+    };
+  });
+  const first = splitDefs[0]!;
+  const train = first.train;
+  const test = first.test;
   const fit = fitLogistic(rows(train), labels(train));
   const trainProbs = logisticPredict(fit, rows(train));
   const platt = fitPlatt(trainProbs, labels(train));
@@ -769,6 +951,7 @@ function fitOdds(snapshot: Snapshot, model: ModelConstants): { model: LogisticMo
     platt_a: round3(platt.a),
     platt_b: round3(platt.b),
     calibration: buckets,
+    splits: splitResults,
   };
   // Final model: fit on ALL protocols, Platt-calibrated on all of them.
   const allFit = fitLogistic(rows(snapshot.protocols), labels(snapshot.protocols));
@@ -839,13 +1022,26 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const action = actionFor(p, capital, chain);
-  const secondChain = p.chains.length > 1 ? p.chains[1]! : chain;
+  const growth = growthPct(p, MODEL);
+  const weekly =
+    growth >= 10
+      ? `TVL is up ${growth.toFixed(1)}% in 7 days, so make the first deposit while the growth is visible, then repeat one qualifying action each week on ${p.name}, such as a deposit, a swap, a vote or a claim, so the wallet shows repeated use.`
+      : growth <= -10
+        ? `TVL is down ${Math.abs(growth).toFixed(1)}% in 7 days, so start with the smallest capital in the ranges below and repeat one qualifying action each week on ${p.name}, such as a deposit, a swap, a vote or a claim, so the wallet shows repeated use.`
+        : `Make one qualifying action each week on ${p.name}, such as a deposit, a swap, a vote or a claim, so the wallet shows repeated use.`;
+  // Only protocols that actually run on a second chain get the second-chain
+  // step; a single-chain protocol gets a docs step instead — telling a
+  // reader to repeat a deposit "on the same chain as well" would be nonsense.
+  const fifth =
+    p.chains.length > 1
+      ? { text: `If ${p.name} runs on ${p.chains[1]!} as well, repeat the main deposit there with $25 so the wallet is active on two chains.`, cost: '$25 of capital and about $3 of gas', time: '15 minutes' }
+      : { text: `Read ${p.name}'s own docs and points page to learn exactly which actions it counts towards a future token, and do those first; never pay a fee to claim.`, cost: 'no fee to read, and never pay to claim', time: '15 minutes' };
   return [
     { text: `Use a fresh wallet that holds only the funds you plan to farm with ${p.name}, and keep its seed phrase offline, never in a screenshot or a shared file.`, cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
     { text: action, cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`, time: '15 minutes to set up' },
-    { text: `Make one qualifying action each week on ${p.name}, such as a deposit, a swap, a vote or a claim, so the wallet shows repeated use.`, cost: 'about $2 of gas a week', time: '10 minutes a week' },
+    { text: weekly, cost: 'about $2 of gas a week', time: '10 minutes a week' },
     { text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot, and do not withdraw and re-enter in the same week.`, cost: `the $${capital} stays in the position`, time: `${hold} days` },
-    { text: `If ${p.name} runs on ${secondChain} as well, repeat the main deposit there with $25 so the wallet is active on two chains.`, cost: '$25 of capital and about $3 of gas', time: '15 minutes' },
+    fifth,
     { text: `Before you withdraw, open ${p.name}'s own points or rewards page from the link it publishes itself, and never pay a fee to claim.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
     { text: `Write the wallet, the dates and every transaction in a farm log, and unwind if ${p.name} records a token, its TVL falls for two weeks, or a safer protocol outranks it.`, cost: 'nothing but the log', time: '5 minutes' },
   ];
@@ -1098,6 +1294,13 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const sortedOdds = [...board.map((r) => r.token_odds)].sort((a, b) => a - b);
   const sortedImp = [...board.map((r) => r.implied_value_usd)].sort((a, b) => a - b);
   const mid = Math.floor(board.length / 2);
+  const rateOf = (ps: SnapshotProtocol[]): number => (ps.length === 0 ? 0 : round3(ps.filter((p) => hasTokenRecord(p)).length / ps.length));
+  const oddsContext: OddsContext = {
+    no_date_rate: rateOf(snapshot.protocols.filter((p) => p.listed_at === null)),
+    overall_rate: rateOf(snapshot.protocols),
+    chains3_rate: rateOf(snapshot.protocols.filter((p) => p.chains.length >= 3)),
+    chains_lt3_rate: rateOf(snapshot.protocols.filter((p) => p.chains.length < 3)),
+  };
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -1105,7 +1308,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     model,
     model_version: MODEL_VERSION,
     model_note:
-      'Expected launch value = fitted launch value x Platt-calibrated token odds. The launch value is a winsorised log-log curve fitted on the snapshot’s own live tokens (see Model lab for the terms, the held-out tests and the placebo); the odds are a peer-record probability, calibrated on the same snapshot. No fees, revenue, users or TVL history are in the snapshot, so none are invented.',
+      'Expected launch value = fitted launch value x Platt-calibrated token odds. Implied value = TVL x fitted multiple (TVL, category) x token odds (age, 7-day growth, TVL, chains). The launch value is a winsorised log-log curve fitted on the snapshot’s own live tokens (see Model lab for the terms, the held-out tests and the placebo); the odds are a peer-record probability, calibrated on the same snapshot. No fees, revenue, users or TVL history are in the snapshot, so none are invented.',
     watchlist_size: snapshot.watchlist.length,
     board_size: board.length,
     early_size: early,
@@ -1123,6 +1326,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       loo_rmse: fit.looRmse,
       time_split: fit.time,
       walk_forward: fit.walk,
+      early_split: fit.early,
+      estimator: fit.estimator,
       odds: oddsFit.test,
     },
     audit,
@@ -1134,6 +1339,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     },
     median_odds: round3(sortedOdds[mid]!),
     median_implied_usd: sortedImp[mid]!,
+    odds_context: oddsContext,
     rows: board.map(radarRow),
     live,
   };

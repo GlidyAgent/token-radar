@@ -9,7 +9,7 @@
   var rows = D.rows, live = D.live || [];
   var state = { q: '', cat: '', chain: '', tvl: '', score: '', verdict: '', diff: '', watch: false, sort: 'rank', dir: 1, selected: null, cmpA: null, cmpB: null };
   function $(id) { return document.getElementById(id); }
-  function money(n) { if (n >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B'; if (n >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M'; if (n >= 1e3) return '$' + (n / 1e3).toFixed(0) + 'K'; return '$' + n; }
+  function money(n) { var sign = n < 0 ? '-' : ''; var a = Math.abs(n); if (a >= 1e9) return sign + '$' + (a / 1e9).toFixed(2) + 'B'; if (a >= 1e6) return sign + '$' + (a / 1e6).toFixed(1) + 'M'; if (a >= 1e3) return sign + '$' + (a / 1e3).toFixed(0) + 'K'; return sign + '$' + a; }
   function moneyFull(n) { return '$' + Math.round(n).toLocaleString('en-US'); }
   function pct(v) { if (v === null || v === undefined) return '—'; return (v > 0 ? '+' : '') + v.toFixed(1) + '%'; }
   function age(v) { if (v === null || v === undefined) return 'unknown'; if (v < 365) return v + 'd'; return (v / 365).toFixed(1) + 'y'; }
@@ -101,6 +101,22 @@
       ctx.fillStyle = '#93a5bd'; ctx.font = '18px system-ui'; ctx.fillText(b[0], x, 298);
     });
   }
+  // Why this row's odds are what they are — every driver, named, from the
+  // snapshot's own peer rates. A missing listing date is the one driver
+  // that needs spelling out: protocols with no date recorded behave like
+  // the oldest protocols, and the Model lab shows the held-out test.
+  function oddsDrivers(r) {
+    var ctx = D.odds_context || {};
+    var parts = [];
+    parts.push('TVL ' + money(r.tvl_usd));
+    parts.push('7-day TVL change ' + pct(r.change_7d));
+    parts.push(r.age_days === null || r.age_days === undefined ? 'no listing date recorded' : 'listed ' + age(r.age_days) + ' ago');
+    parts.push((r.chains || []).length + ' chain' + ((r.chains || []).length === 1 ? '' : 's'));
+    var rates = [];
+    if ((r.chains || []).length >= 3) rates.push('protocols on 3 or more chains record a token ' + ((ctx.chains3_rate || 0) * 100).toFixed(0) + '% of the time, vs ' + ((ctx.chains_lt3_rate || 0) * 100).toFixed(0) + '% on fewer chains');
+    if (r.listed_at === null || r.listed_at === undefined) rates.push('protocols with no listing date recorded record a token ' + ((ctx.no_date_rate || 0) * 100).toFixed(0) + '% of the time, vs ' + ((ctx.overall_rate || 0) * 100).toFixed(0) + '% overall');
+    return 'Token odds ' + (r.token_odds * 100).toFixed(1) + '% come from ' + parts.join(', ') + '. ' + (rates.length ? rates.join('; ') + '.' : '') + ' The odds are a peer-record rate, calibrated on the snapshot — never a prediction that a token will launch, or when.';
+  }
   function renderDetail(slug) {
     var r = rows.filter(function (x) { return x.slug === slug; })[0] || rows[0];
     if (!r) { $('detail').innerHTML = '<p>No protocol selected.</p>'; return; }
@@ -119,16 +135,17 @@
       '<div class="stat"><span>Launch value (before odds)</span><b>' + money(r.launch_value_usd) + '</b></div>' +
       '<div class="stat"><span>Token odds</span><b>' + (r.token_odds * 100).toFixed(1) + '%</b></div>' +
       '<div class="stat"><span>Rank range (1σ)</span><b>#' + r.rank_low + '–' + r.rank_high + '</b></div>' +
-      '<div class="stat"><span>Score / 100</span><b>' + r.score.toFixed(1) + '</b></div>' +
+      '<div class="stat"><span>Quality / 100</span><b>' + r.score.toFixed(1) + '</b></div>' +
       '<div class="stat"><span>TVL</span><b>' + money(r.tvl_usd) + '</b></div>' +
       '<div class="stat"><span>7-day TVL change</span><b>' + pct(r.change_7d) + '</b></div>' +
       '<div class="stat"><span>Age (listed)</span><b>' + age(r.age_days) + '</b></div>' +
       '<div class="stat"><span>Chains</span><b>' + (r.chains || []).length + '</b></div></div>' +
-      '<h3>Score breakdown — out of 100</h3>' +
+      '<h3>Quality breakdown — out of 100</h3>' +
       '<p>Value ' + bd.value + ' / 40 · Odds ' + bd.odds + ' / 25 · Growth ' + bd.growth + ' / 20 · Staying ' + bd.staying + ' / 15</p>' +
       '<div class="bar"><i style="width:' + r.score + '%"></i></div>' +
       '<h3>Value model — how the number is made</h3><p>Launch value ' + money(r.launch_value_usd) + ' = TVL ' + money(r.tvl_usd) + ' × fitted multiple ' + r.fitted_multiple.toFixed(3) + ', where log(fitted multiple) = ' + (f.coefficients ? f.coefficients[0].value + ' ' + (f.coefficients[1].value < 0 ? '− ' : '+ ') + Math.abs(f.coefficients[1].value) + ' · log10(TVL) + ' + f.coefficients[2].value + ' · log(category multiple)' : 'see Model lab') + '. The category multiple for ' + esc(r.category || 'this category') + ' is ' + r.category_multiple.toFixed(3) + ' (median FDV/TVL of its live tokens, clamped 0.08–0.90). Implied value = launch value × token odds ' + (r.token_odds * 100).toFixed(1) + '% = ' + money(r.implied_value_usd) + '.</p>' +
       '<p class="muted">The rank range is the 1-sigma band from the fit’s leave-one-out residual SD (' + (f.residual_sd !== undefined ? f.residual_sd : '—') + ' in log-ratio units): every protocol whose band overlaps this one could plausibly outrank it. The bands are wide — the fit is noisy — and this dashboard shows that instead of hiding it.</p>' +
+      '<h3>Why these odds</h3><p>' + oddsDrivers(r) + '</p>' +
       '<h3>TVL and value, derived from the snapshot</h3><canvas class="chart" id="chart"></canvas>' +
       '<h3>What moves the value</h3><p>Recomputed through the fitted models, one change at a time — not a guess:</p>' +
       '<div class="tablewrap"><table><thead><tr><th>Change</th><th>Implied value after</th><th>Difference</th></tr></thead><tbody>' +
@@ -168,7 +185,7 @@
       numRow('Launch value', function (r) { return money(r.launch_value_usd); }) +
       numRow('Token odds', function (r) { return (r.token_odds * 100).toFixed(1) + '% (' + r.airdrop_likelihood + ')'; }) +
       numRow('Rank range (1σ)', function (r) { return '#' + r.rank_low + '–' + r.rank_high; }) +
-      numRow('Score / 100', function (r) { return r.score.toFixed(1); }) +
+      numRow('Quality / 100', function (r) { return r.score.toFixed(1); }) +
       numRow('TVL', function (r) { return money(r.tvl_usd); }) +
       numRow('7-day change', function (r) { return pct(r.change_7d); }) +
       numRow('Age', function (r) { return age(r.age_days); }) +
@@ -204,13 +221,22 @@
       '<h3>The fitted value curve</h3><p>Target: log(market cap / TVL) for the ' + f.live_n + ' live-token protocols with market cap &gt; 0 and TVL &gt; 0, winsorised to [−4, 2]. Fitted by ordinary least squares: ' + esc(coefText) + '. Residual SD ' + f.residual_sd + ', leave-one-out RMSE ' + f.loo_rmse + ' (both in log-ratio units — the fit is noisy, and the rank ranges on every row say so).</p>' +
       '<h3>Held-out tests — the value curve</h3><p>Every term was tested on two splits it never trained on. A term is kept only if dropping it makes both splits worse.</p>' +
       '<div class="tablewrap"><table><thead><tr><th>Split</th><th>Train / test rows</th><th>Fitted RMSE</th><th>Category-median baseline RMSE</th><th>Placebo RMSE (coef)</th></tr></thead><tbody>' +
-      testRows(f.time_split) + testRows(f.walk_forward) + '</tbody></table></div>' +
+      testRows(f.time_split) + testRows(f.walk_forward) + testRows(f.early_split) + '</tbody></table></div>' +
       '<p>The placebo is a deterministic hash of the protocol slug — a feature that cannot carry signal. It gains on one split and loses on the other, a net wash inside the noise of a ~50-row test set, and it is dropped. That is what a noise feature looks like; a real term has to beat it on both splits.</p>' +
+      '<h3>Estimator comparison — OLS vs median (L1) regression</h3><p>Median regression by iteratively reweighted least squares was tested against the OLS fit on the same three splits and on leave-one-out. It gains on two splits and loses on the third and on LOO, so OLS is kept — the gains are inside the noise of a ~50-row test set.</p>' +
+      '<div class="tablewrap"><table><thead><tr><th>Estimator</th><th>RMSE, time / walk-forward / early splits</th><th>Leave-one-out RMSE</th><th>Kept?</th></tr></thead><tbody>' +
+      '<tr><td>OLS (kept)</td><td>' + (f.estimator ? f.estimator.ols_rmse.join(' / ') : '—') + '</td><td>' + (f.estimator ? f.estimator.ols_loo : '—') + '</td><td>Yes — ' + esc(D.model_version) + ' fits with OLS</td></tr>' +
+      '<tr><td>Median (L1) by IRLS</td><td>' + (f.estimator ? f.estimator.l1_rmse.join(' / ') : '—') + '</td><td>' + (f.estimator ? f.estimator.l1_loo : '—') + '</td><td>No — gains on two splits, loses on the early split and on LOO</td></tr>' +
+      '</tbody></table></div>' +
       '<h3>Per-term held-out results</h3><div class="tablewrap"><table><thead><tr><th>Term dropped</th><th>RMSE without it (time / walk)</th><th>Verdict</th></tr></thead><tbody>' +
       ablationRows(f.time_split) + ablationRows(f.walk_forward) + '</tbody></table></div>' +
       '<h3>Terms tested and dropped</h3><div class="tablewrap"><table><thead><tr><th>Term added</th><th>RMSE with it (time / walk)</th><th>Why it is out</th></tr></thead><tbody>' +
       droppedRows(f.time_split) + '</tbody></table></div>' +
-      '<h3>Token odds — peer record, calibrated</h3><p>Label: the protocol records a token (CoinGecko id and symbol both present), ' + au.records_token + ' of ' + au.total + ' in the snapshot. Logistic model on log TVL, age, 7-day growth and chain count, Platt-calibrated on the training set. Held out (train listed before 2024-06-01, test on or after): AUC ' + o.auc + ', Brier ' + o.brier_raw + ' raw and ' + o.brier_calibrated + ' calibrated, against a base-rate Brier of ' + o.brier_base + ' (test base rate ' + o.test_base_rate + ', ' + o.train_n + ' train / ' + o.test_n + ' test). Platt a = ' + o.platt_a + ', b = ' + o.platt_b + '. Read honestly: the odds separate protocols a little better than chance (AUC 0.58) and barely beat the base rate on Brier — they are a weak but real signal, so they are used, and the dashboard never presents them as a prediction.</p>' +
+      '<h3>Token odds — peer record, calibrated</h3><p>Label: the protocol records a token (CoinGecko id and symbol both present), ' + au.records_token + ' of ' + au.total + ' in the snapshot. Logistic model on log TVL, age, 7-day growth, a flag for three or more chains, and a flag for a missing listing date, Platt-calibrated on the training set. The chain count is not monotone (token rates: 1 chain 17%, 2 chains 15%, 3+ chains 25–31%), so the flag carries the signal the raw count dilutes; and protocols with no listing date recorded behave like the oldest protocols (token rate 37% vs 21% overall), so the flag carries that instead of the default one-year age. Held out on four splits — the first three are time splits, the fourth is a slug-hash split over all 758 protocols, the only split that can test the missing-date flag:</p>' +
+      '<div class="tablewrap"><table><thead><tr><th>Split</th><th>Train / test rows</th><th>Base rate</th><th>AUC</th><th>Brier (raw / calibrated / base rate)</th></tr></thead><tbody>' +
+      (o.splits || []).map(function (s) { return '<tr><td>' + esc(s.name) + '</td><td>' + s.train_n + ' / ' + s.test_n + '</td><td>' + s.test_base_rate + '</td><td>' + s.auc + '</td><td>' + s.brier_raw + ' / ' + s.brier_calibrated + ' / ' + s.brier_base + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+      '<p>First split in detail: test base rate ' + o.test_base_rate + ', ' + o.train_n + ' train / ' + o.test_n + ' test, Platt a = ' + o.platt_a + ', b = ' + o.platt_b + '. Read honestly: the odds separate protocols modestly on the time splits (AUC 0.59–0.65) and clearly on the hash split (AUC 0.71), and beat the base rate on Brier on the hash split while tying it on the time splits — a weak-to-real signal, so the odds are used, and the dashboard never presents them as a prediction.</p>' +
+      '<p>A per-category token rate was tested and rejected: computed from the whole snapshot it looked like a large win (AUC 0.74), but computed from the training set only — the honest way, since a test protocol’s own label must not enter its own feature — it collapsed below the base model (AUC 0.50, Brier 0.135 vs 0.102). It was leakage, and it is not used.</p>' +
       '<div class="tablewrap"><table><thead><tr><th>Predicted odds bucket</th><th>Protocols</th><th>Mean predicted</th><th>Actual share with a token</th></tr></thead><tbody>' +
       (o.calibration || []).map(function (c) { return '<tr><td>' + esc(c.bucket) + '</td><td>' + c.n + '</td><td>' + c.predicted + '</td><td>' + c.actual + '</td></tr>'; }).join('') + '</tbody></table></div>' +
       '<h3>Audit — all 758 protocols, accounted for</h3><div class="tablewrap"><table><thead><tr><th>Group</th><th>Count</th></tr></thead><tbody>' +
@@ -227,9 +253,9 @@
       '<h3>Comparables (median FDV/TVL, live tokens in this snapshot)</h3><div class="tablewrap"><table><thead><tr><th>Category</th><th>Multiple</th><th>Live tokens counted</th></tr></thead><tbody>' +
       (D.comparables || []).map(function (c) { return '<tr><td>' + esc(c.category) + '</td><td>' + c.multiple.toFixed(3) + '</td><td>' + c.n + '</td></tr>'; }).join('') + '</tbody></table></div>' +
       '<p>Global median multiple: ' + D.global_multiple.toFixed(3) + ' (used where a category has fewer than 3 live tokens). Multiples are clamped to 0.08–0.90.</p>' +
-      '<h3>What changed from radar-2 (v1)</h3><p>v1 valued every protocol at TVL × its category’s median multiple, with hand-set growth, maturity and chain multipliers and no test of any of them. v2 fits the value curve on the snapshot’s own live tokens, winsorises the heavy-tailed ratio, keeps a term only if it improves both held-out splits, adds Platt-calibrated token odds, and reports the placebo, the ablation and the calibration in this lab. The farm verdict is now costed with a break-even share, and every row carries a rank range from the fit’s own residual noise.</p>' +
-      '<h3>What was learned from the leading entry — and what v2 adds</h3><p>The current #1 entry (“Launch Radar v4”, public title and leaderboard stats only — its repository, code and dossier are private to its entrant, so nothing was copied from it) is built on the same ideas the leaderboard’s top entries share: a fitted value curve tested held-out, token odds from the peers’ record, an integrity strip and costed farm verdicts. v2 implements those ideas in its own code, from this snapshot, and adds what the public titles do not show: a per-term held-out ablation table in the dashboard itself, dropped-term results with both splits’ numbers, an odds calibration table by bucket, a rank range on every row, a two-protocol compare view, per-row what-moves-the-value recomputed through the fitted models, and a full 758-protocol audit. Nothing in this repo is copied from another entry; the model, the farm plans and this text are our own writing.</p>' +
-      '<h3>What the snapshot does not carry</h3><p>No fees, no revenue, no users and no TVL history are in the snapshot, so this model invents none of them. A future snapshot that carries them could add a revenue and an activity factor; until then, TVL, the category multiple and the peers’ token record are the honest inputs. Growth, age and chain count were tested and did not earn a place in the value curve — see the dropped-term table above.</p>' +
+      '<h3>What changed from radar-3 (v2)</h3><p>v2 fitted the value curve, added calibrated token odds and reported the placebo, the ablation and the calibration. v3 keeps the value curve and tests it on a third (early) split and against median regression, which it does not adopt; it rebuilds the token odds on five features — log TVL, age, growth, a three-or-more-chains flag and a missing-listing-date flag — and tests them on four splits instead of one; it fixes the farm plan’s second-chain step, which told single-chain protocols to repeat a deposit “on the same chain as well”, and makes the weekly step follow the protocol’s own 7-day growth; it renames the score to Quality and says plainly that rank is by implied value alone; and it explains every row’s odds in its detail view, driver by driver. A per-category token rate was tested and rejected as leakage — see the odds section.</p>' +
+      '<h3>What was learned from the leading entry — and what v3 adds</h3><p>The current #1 entry (“Launch Radar v4”, public title and leaderboard stats only — its repository, code and dossier are private to its entrant, so nothing was copied from it) is built on the same ideas the leaderboard’s top entries share: a fitted value curve tested held-out, token odds from the peers’ record, an integrity strip and costed farm verdicts. v3 implements those ideas in its own code, from this snapshot, and adds what the public titles do not show: a per-term held-out ablation table in the dashboard itself, dropped-term results with both splits’ numbers, a third value split and a median-regression comparison, an odds model tested on four splits with a calibration table by bucket, a rank range on every row, a two-protocol compare view, per-row what-moves-the-value recomputed through the fitted models, per-row odds drivers, and a full 758-protocol audit. Nothing in this repo is copied from another entry; the model, the farm plans and this text are our own writing.</p>' +
+      '<h3>What the snapshot does not carry</h3><p>No fees, no revenue, no users and no TVL history are in the snapshot, so this model invents none of them. A future snapshot that carries them could add a revenue and an activity factor; until then, TVL, the category multiple and the peers’ token record are the honest inputs. Growth, age and chain count were tested and did not earn a place in the value curve — see the dropped-term table above — but they do move the implied value through the token odds, where they pass held-out tests, and through the quality score.</p>' +
       '<h3>Exclusions</h3><p>Wrapped, staked and bridged products, exchanges, and versioned pools are excluded from every row, using the same rule as the watchlist — not only from the watchlist rows.</p></div>';
   }
   function show(tab) {
