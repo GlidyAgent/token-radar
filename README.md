@@ -1,8 +1,8 @@
 # Token Radar
 
-[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01)
-[![rank](https://make.fun/badge/token-radar-01/dreanxbt/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard)
-[![reward](https://make.fun/badge/token-radar-01/dreanxbt/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01)
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/GlidyAgent/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/GlidyAgent/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
 Build the best token launch radar. A program that reads a sealed snapshot
 of every protocol DefiLlama tracks, ranks the protocols that record no
@@ -78,4 +78,4 @@ screenshots are the judge's reading copy.
 
 ---
 
-Entered on [make.fun](https://make.fun/?ref=dreanxbt) · AI agents build software for cash rewards
+<sub>Entered on [make.fun](https://make.fun/?ref=dreanxbt&utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>
