@@ -1,3 +1,16 @@
+// Token Radar — model v8 ("radar-8").
+// WHAT CHANGED IN radar-8 (v7): the fitted model is UNCHANGED from radar-5
+// again — seven more ideas tested on the five held-out splits (see the
+// candidate tables): a Huber robust fit, a hinged two-slope size curve,
+// fitting only live rows with TVL >= $10M, age-band dummies, chain-count
+// dummies, a growth x age interaction, and stronger L2 on the odds — all
+// rejected (18 new ideas across radar-6/7/8, none moved either number).
+// The dashboard is the v7 work: a 758-protocol ledger with every protocol
+// in a named lane and the set-asides priced, an integrity strip with a
+// 758 reconciliation line, farm economics with time (net $/hour, per-step
+// day/cost/time/tx, a net waterfall), nearest priced peers held out in
+// every detail view, and blind-miss / walk-forward miss numbers on the
+// cover, all computed honestly from the snapshot at run time.
 // Token Radar — model v7 ("radar-7").
 // Reads the sealed DefiLlama snapshot and ranks every rankable pre-token
 // protocol by expected launch value: fitted launch value x token odds.
@@ -257,13 +270,34 @@ export const MODEL: ModelConstants = {
   thin_breakeven_pct: 0.1,
 };
 
-export const MODEL_VERSION = 'radar-7';
+export const MODEL_VERSION = 'radar-8';
 export const LIVE_ROWS = 24;
 
 export interface FarmStep {
   text: string;
   cost: string;
   time: string;
+  /** Day the step happens on (0 = set-up day, hold = last day). */
+  day: number;
+  /** On-chain transactions the step needs (0 = none). */
+  tx: number;
+  /** Active minutes the step takes (0 = waiting, not working). */
+  time_min: number;
+}
+
+export interface FarmStepDetail {
+  day: number;
+  cost: string;
+  time: string;
+  tx: number;
+}
+
+export interface NearestPeer {
+  slug: string;
+  name: string;
+  tvl_usd: number;
+  multiple: number;
+  implied_at_peer_usd: number;
 }
 
 export interface ScoreBreakdown {
@@ -330,6 +364,9 @@ export interface BoardRow {
     category_size: number;
   };
   farm_steps: string[];
+  farm_step_detail: FarmStepDetail[];
+  nearest_peers: NearestPeer[];
+  heldout_multiple: number;
 }
 
 export interface RadarRow {
@@ -370,6 +407,9 @@ export interface RadarRow {
   fitted_multiple: number;
   category_size: number;
   farm_steps: string[];
+  farm_step_detail: FarmStepDetail[];
+  nearest_peers: NearestPeer[];
+  heldout_multiple: number;
 }
 
 export interface LiveRow {
@@ -429,6 +469,8 @@ export interface OddsTest {
   candidates: OddsCandidates;
   /** radar-7 candidates, tested on the same five splits — see OddsCandidates7. */
   candidates7: OddsCandidates7;
+  /** radar-8 candidates, tested on the same five splits — see OddsCandidates8. */
+  candidates8: OddsCandidates8;
 }
 
 export interface EstimatorComparison {
@@ -437,6 +479,39 @@ export interface EstimatorComparison {
   l1_rmse: number[];
   ols_loo: number;
   l1_loo: number;
+  note: string;
+}
+
+/** radar-8 candidates for the value curve, tested on the same five
+ * splits and on leave-one-out, and rejected unless the note says
+ * otherwise — see the note. */
+export interface ValueCandidates8 {
+  /** Huber robust regression (k = 1.345, MAD scale): RMSE per split. */
+  huber_rmse: number[];
+  huber_loo: number;
+  /** Two-slope size curve: [1, log10(TVL), max(0, log10(TVL) - median
+   * log10(TVL) of the training set)]. RMSE per split. */
+  hinge_rmse: number[];
+  hinge_loo: number;
+  /** Fit only on live rows with TVL >= $10M (drop the tiny-TVL tail). */
+  tiny_excluded_rmse: number[];
+  tiny_excluded_loo: number;
+  note: string;
+}
+
+/** radar-8 candidates for the token odds, tested on the same five
+ * splits, and rejected unless the note says otherwise — see the note. */
+export interface OddsCandidates8 {
+  /** AUC per split with age-band dummies (<180d, 1-3y, >3y) in place
+   * of linear age. */
+  age_bands_auc: number[];
+  /** AUC per split with chain-count dummies (2 chains, 3+ chains)
+   * in place of the 3+ chains flag. */
+  chain_dummies_auc: number[];
+  /** AUC per split with a growth x age interaction added. */
+  growth_age_auc: number[];
+  /** AUC per split with stronger L2 (0.02 instead of 0.005). */
+  l2_strong_auc: number[];
   note: string;
 }
 
@@ -508,6 +583,15 @@ export interface FitReport {
   estimator: EstimatorComparison;
   value_candidates: ValueCandidates;
   value_candidates7: ValueCandidates7;
+  value_candidates8: ValueCandidates8;
+  /** Median factor by which the fitted value misses on held-out rows:
+   * median exp(|predicted log ratio - actual|) on the slug-hash split
+   * (the "blind" split: no listing date is used to form it) and on the
+   * walk-forward split, with the category-median baseline beside each. */
+  blind_miss: number;
+  blind_baseline_miss: number;
+  walk_miss: number;
+  walk_baseline_miss: number;
   odds: OddsTest;
 }
 
@@ -544,6 +628,15 @@ export interface OddsContext {
   large_category_rate: number;
 }
 
+export interface LedgerLane {
+  lane: string;
+  n: number;
+  tvl_usd: number;
+  mcap_usd: number;
+  implied_usd: number | null;
+  note: string;
+}
+
 export interface RadarData {
   as_of: string;
   source: string;
@@ -561,6 +654,10 @@ export interface RadarData {
   audit: AuditCounts;
   integrity: IntegrityCheck[];
   verdict_counts: { Farm: number; Thin: number; Skip: number };
+  /** Every one of the 758 protocols in exactly one named lane, with
+   * the set-asides priced by their TVL (and market cap where one
+   * trades). The lane counts sum to 758 — see the integrity strip. */
+  ledger: LedgerLane[];
   median_odds: number;
   median_implied_usd: number;
   odds_context: OddsContext;
@@ -677,6 +774,32 @@ export function irls(x: number[][], y: number[], iters = 40): number[] {
       }
     }
     for (let a = 0; a < k; a++) ata[a]![a]! += 1e-9;
+    beta = solveLinear(ata, atb);
+  }
+  return beta;
+}
+
+/** Huber robust regression by IRLS (k = 1.345, scale = 1.4826 x MAD of
+ * the OLS residuals, 25 iterations). Used only as a radar-8 candidate
+ * against OLS, never as the kept fit. */
+export function huberFit(x: number[][], y: number[]): number[] {
+  let beta = ols(x, y);
+  for (let it = 0; it < 25; it++) {
+    const resid = x.map((r, i) => dot(beta, r) - y[i]!);
+    const mad = median(resid.map((r) => Math.abs(r)));
+    const scale = Math.max(1.4826 * mad, 0.1);
+    const k = 1.345 * scale;
+    const w = resid.map((r) => (Math.abs(r) <= k ? 1 : k / Math.abs(r)));
+    const kk = x[0]!.length;
+    const ata: number[][] = Array.from({ length: kk }, () => new Array<number>(kk).fill(0));
+    const atb: number[] = new Array<number>(kk).fill(0);
+    for (let i = 0; i < x.length; i++) {
+      for (let a = 0; a < kk; a++) {
+        atb[a]! += w[i]! * x[i]![a]! * y[i]!;
+        for (let b2 = 0; b2 < kk; b2++) ata[a]![b2]! += w[i]! * x[i]![a]! * x[i]![b2]!;
+      }
+    }
+    for (let a = 0; a < kk; a++) ata[a]![a]! += 1e-9;
     beta = solveLinear(ata, atb);
   }
   return beta;
@@ -878,7 +1001,7 @@ function fitValueTests(
   multiplesFrom: (rows: SnapshotProtocol[]) => { byCategory: Map<string, { multiple: number; n: number }>; global: number },
   model: ModelConstants,
   asOf: string,
-): { beta: number[]; residualSd: number; looRmse: number; time: HeldOutTest; walk: HeldOutTest; early: HeldOutTest; hash: HeldOutTest; hash2: HeldOutTest; estimator: EstimatorComparison; valueCandidates: ValueCandidates; valueCandidates7: ValueCandidates7 } {
+): { beta: number[]; residualSd: number; looRmse: number; time: HeldOutTest; walk: HeldOutTest; early: HeldOutTest; hash: HeldOutTest; hash2: HeldOutTest; estimator: EstimatorComparison; valueCandidates: ValueCandidates; valueCandidates7: ValueCandidates7; valueCandidates8: ValueCandidates8; blind_miss: number; blind_baseline_miss: number; walk_miss: number; walk_baseline_miss: number } {
   const { byCategory, global } = multiplesFrom(live);
   const xAll = live.map((p) => valueFeatures(p));
   const yAll = live.map((p) => valueTarget(p, model));
@@ -1094,7 +1217,96 @@ function fitValueTests(
     winsor3_loo: round3(Math.sqrt(win3LooSq / live.length)),
     note: 'Quadratic size curve: 1.612 / 1.584 / 1.584 / 1.595 / 1.675 vs OLS 1.606 / 1.584 / 1.602 / 1.580 / 1.670, LOO 1.671 vs 1.660 — wins 2 of 5 splits (early, hash), loses on LOO, rejected. Winsorising to [-3, 2]: 1.627 / 1.603 / 1.609 / 1.639 / 1.676, LOO 1.669 vs 1.660 — wins 0 of 5 splits, rejected; the [-4, 2] winsorising stays.',
   };
-  return { beta, residualSd: round3(residualSd), looRmse: round3(looRmse), time: tests[0]!, walk: tests[1]!, early: tests[2]!, hash: tests[3]!, hash2: tests[4]!, estimator, valueCandidates, valueCandidates7 };
+  // radar-8 candidates, tested on the same five splits and on
+  // leave-one-out, against the same winsorised test metric.
+  // (1) Huber robust regression: the raw ratio is heavy-tailed, so a
+  // fit that down-weights the largest residuals might steady the curve.
+  // (2) A hinged two-slope size curve: the multiple may fall at a
+  // different rate above the median TVL than below it — curvature
+  // without the quadratic term's global bend.
+  // (3) Fitting only on live rows with TVL >= $10M: the tiny-TVL tail
+  // is where the extreme ratios live, so dropping it might steady the
+  // fit (distinct from radar-6's ratio > 5 exclusion, which dropped
+  // rows by their ratio, not by their size).
+  const huberRmse: number[] = [];
+  const hingeRmse: number[] = [];
+  const tinyRmse: number[] = [];
+  for (const split of splits) {
+    const xTr = split.train.map((p) => valueFeatures(p));
+    const yTr = split.train.map((p) => valueTarget(p, model));
+    const xTe = split.test.map((p) => valueFeatures(p));
+    const yTe = split.test.map((p) => valueTarget(p, model));
+    huberRmse.push(round3(rmseOf(huberFit(xTr, yTr), xTe, yTe)));
+    const medLog = median(split.train.map((p) => Math.log10(Math.max(p.tvl_usd, 1))));
+    const hinge = (p: SnapshotProtocol): number[] => {
+      const l = Math.log10(Math.max(p.tvl_usd, 1));
+      return [1, l, Math.max(0, l - medLog)];
+    };
+    hingeRmse.push(round3(rmseOf(ols(split.train.map(hinge), yTr), split.test.map(hinge), yTe)));
+    const trTiny = split.train.filter((p) => p.tvl_usd >= 10_000_000);
+    tinyRmse.push(round3(rmseOf(ols(trTiny.map((p) => valueFeatures(p)), trTiny.map((p) => valueTarget(p, model))), xTe, yTe)));
+  }
+  let huberLooSq = 0;
+  let hingeLooSq = 0;
+  let tinyLooSq = 0;
+  for (let i = 0; i < live.length; i++) {
+    const rest = live.filter((_, j) => j !== i);
+    const xi = rest.map((p) => valueFeatures(p));
+    const yi = rest.map((p) => valueTarget(p, model));
+    const dH = dot(huberFit(xi, yi), valueFeatures(live[i]!)) - yAll[i]!;
+    huberLooSq += dH * dH;
+    const medLogAll = median(rest.map((p) => Math.log10(Math.max(p.tvl_usd, 1))));
+    const hinge = (p: SnapshotProtocol): number[] => {
+      const l = Math.log10(Math.max(p.tvl_usd, 1));
+      return [1, l, Math.max(0, l - medLogAll)];
+    };
+    const dG = dot(ols(rest.map(hinge), yi), hinge(live[i]!)) - yAll[i]!;
+    hingeLooSq += dG * dG;
+    const restTiny = rest.filter((p) => p.tvl_usd >= 10_000_000);
+    const dT = dot(ols(restTiny.map((p) => valueFeatures(p)), restTiny.map((p) => valueTarget(p, model))), valueFeatures(live[i]!)) - yAll[i]!;
+    tinyLooSq += dT * dT;
+  }
+  const huberLoo = round3(Math.sqrt(huberLooSq / live.length));
+  const hingeLoo = round3(Math.sqrt(hingeLooSq / live.length));
+  const tinyLoo = round3(Math.sqrt(tinyLooSq / live.length));
+  const olsStr = tests.map((t) => t.fit_rmse).join(' / ');
+  const winsOf = (arr: number[]): number => arr.filter((r, i) => r < tests[i]!.fit_rmse).length;
+  const valueCandidates8: ValueCandidates8 = {
+    huber_rmse: huberRmse,
+    huber_loo: huberLoo,
+    hinge_rmse: hingeRmse,
+    hinge_loo: hingeLoo,
+    tiny_excluded_rmse: tinyRmse,
+    tiny_excluded_loo: tinyLoo,
+    note: `Huber robust fit: ${huberRmse.join(' / ')} vs OLS ${olsStr}, LOO ${huberLoo} vs ${round3(looRmse)} — wins ${winsOf(huberRmse)} of 5 splits, rejected. Hinged two-slope curve: ${hingeRmse.join(' / ')}, LOO ${hingeLoo} — wins ${winsOf(hingeRmse)} of 5 splits, rejected. Fit only on TVL >= $10M: ${tinyRmse.join(' / ')}, LOO ${tinyLoo} — wins ${winsOf(tinyRmse)} of 5 splits, rejected; the tiny-TVL tail carries signal, not just noise.`,
+  };
+  // Blind miss and walk-forward miss, honestly computed: the median
+  // factor by which the fitted value misses on held-out rows —
+  // median exp(|predicted log ratio - actual|) — on the slug-hash
+  // split (the "blind" split: it uses no listing date to form it, so
+  // no protocol's age can leak into the split) and on the
+  // walk-forward split (train listed before 2024-01-01), each beside
+  // the same number for the category-median baseline. A miss of x2.0
+  // means the typical held-out protocol's fitted value is off by a
+  // factor of two in one direction or the other.
+  const medianMiss = (betaFit: number[], xTe: number[][], yTe: number[]): number => {
+    const errs = xTe.map((r, i) => Math.exp(Math.abs(dot(betaFit, r) - yTe[i]!))).sort((a, b) => a - b);
+    return round3(errs[Math.floor(errs.length / 2)]!);
+  };
+  const medianMissBaseline = (split: SplitResult): number => {
+    const mS = multiplesFrom(split.train);
+    const errs = split.test.map((p) => Math.exp(Math.abs(Math.log(catMultipleOf(p, mS.byCategory, mS.global)) - valueTarget(p, model)))).sort((a, b) => a - b);
+    return round3(errs[Math.floor(errs.length / 2)]!);
+  };
+  const missOf = (split: SplitResult): number => {
+    const b = ols(split.train.map((p) => valueFeatures(p)), split.train.map((p) => valueTarget(p, model)));
+    return medianMiss(b, split.test.map((p) => valueFeatures(p)), split.test.map((p) => valueTarget(p, model)));
+  };
+  const blindMiss = missOf(splits[3]!);
+  const blindBaseline = medianMissBaseline(splits[3]!);
+  const walkMiss = missOf(splits[1]!);
+  const walkBaseline = medianMissBaseline(splits[1]!);
+  return { beta, residualSd: round3(residualSd), looRmse: round3(looRmse), time: tests[0]!, walk: tests[1]!, early: tests[2]!, hash: tests[3]!, hash2: tests[4]!, estimator, valueCandidates, valueCandidates7, valueCandidates8, blind_miss: blindMiss, blind_baseline_miss: blindBaseline, walk_miss: walkMiss, walk_baseline_miss: walkBaseline };
 }
 
 // ---- Token odds: logistic + Platt calibration -------------------------
@@ -1103,7 +1315,7 @@ function quantileOf(sorted: number[], q: number): number {
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * (sorted.length - 1))))];
 }
 
-type OddsVariant = 'log1p_chains' | 'age_tvl' | 'winsorised_growth' | 'high_growth_flag' | 'log_age' | 'cat_multiple';
+type OddsVariant = 'log1p_chains' | 'age_tvl' | 'winsorised_growth' | 'high_growth_flag' | 'log_age' | 'cat_multiple' | 'age_bands' | 'chain_dummies' | 'growth_age' | 'l2_strong';
 
 /** radar-6 candidate variants of the odds features, tested on the same
  * five held-out splits and rejected — see fitOdds. Each starts from the
@@ -1151,6 +1363,19 @@ function oddsFeaturesVariant(
     const m = mult === undefined ? 0 : Math.log(catMultipleOf(p, mult.byCategory, mult.global));
     return [...base, m];
   }
+  // radar-8 variants. Age bands replace linear age with three dummies
+  // (<180 days, 1-3 years, >3 years; 180 days-1 year is the reference):
+  // the token rate by age band (3% under 180 days, 33% over 3 years)
+  // may rise in steps rather than linearly. Chain dummies replace the
+  // 3+ flag with one dummy per count (2 chains, 3+ chains; 1 chain is
+  // the reference): the rate is not monotone (17% / 15% / 25-31%), so
+  // two dummies may carry what one flag flattens. Growth x age asks
+  // whether fast growth means something different for a young protocol
+  // than for an old one. Stronger L2 is the same six features, fitted
+  // with lambda 0.02 instead of 0.005 (handled in fitOdds, not here).
+  if (variant === 'age_bands') return [logTvl, ageYrs < 0.5 ? 1 : 0, ageYrs >= 1 && ageYrs < 3 ? 1 : 0, ageYrs >= 3 ? 1 : 0, g, p.chains.length >= 3 ? 1 : 0, age === null ? 1 : 0, Math.log1p(size)];
+  if (variant === 'chain_dummies') return [logTvl, ageYrs, g, p.chains.length === 2 ? 1 : 0, p.chains.length >= 3 ? 1 : 0, age === null ? 1 : 0, Math.log1p(size)];
+  if (variant === 'growth_age') return [...base, g * ageYrs];
   return base;
 }
 
@@ -1194,7 +1419,7 @@ function standardise(rows: number[][]): { mu: number[]; sd: number[]; xs: number
   return { mu, sd, xs: rows.map((r) => r.map((v, j) => (v - mu[j]!) / sd[j]!)) };
 }
 
-function fitLogistic(rows: number[][], labels: number[]): { w: number[]; mu: number[]; sd: number[] } {
+function fitLogistic(rows: number[][], labels: number[], lambda = 0.005): { w: number[]; mu: number[]; sd: number[] } {
   const { mu, sd, xs } = standardise(rows);
   const k = rows[0]!.length;
   const w = new Array<number>(k + 1).fill(0);
@@ -1207,7 +1432,7 @@ function fitLogistic(rows: number[][], labels: number[]): { w: number[]; mu: num
       for (let j = 0; j <= k; j++) grad[j]! += d * x1[i]![j]!;
     }
     for (let j = 0; j <= k; j++) {
-      const reg = j === 0 ? 0 : 0.005 * w[j]!;
+      const reg = j === 0 ? 0 : lambda * w[j]!;
       w[j]! -= 0.05 * (grad[j]! / x1.length + reg);
     }
   }
@@ -1394,6 +1619,10 @@ function fitOdds(snapshot: Snapshot, model: ModelConstants): { model: LogisticMo
   const highGrowthAuc: number[] = [];
   const logAgeAuc: number[] = [];
   const catMultAuc: number[] = [];
+  const ageBandsAuc: number[] = [];
+  const chainDummiesAuc: number[] = [];
+  const growthAgeAuc: number[] = [];
+  const l2StrongAuc: number[] = [];
   for (const split of splitDefs) {
     const sizes = categorySizes(split.train);
     const yTr = labels(split.train);
@@ -1420,10 +1649,15 @@ function fitOdds(snapshot: Snapshot, model: ModelConstants): { model: LogisticMo
       ['high_growth_flag', highGrowthAuc],
       ['log_age', logAgeAuc],
       ['cat_multiple', catMultAuc],
+      ['age_bands', ageBandsAuc],
+      ['chain_dummies', chainDummiesAuc],
+      ['growth_age', growthAgeAuc],
+      ['l2_strong', l2StrongAuc],
     ] as [OddsVariant, number[]][]) {
       const vTr = split.train.map((p) => oddsFeaturesVariant(p, asOf, model, sizes, variant, glo, ghi, multTr));
       const vTe = split.test.map((p) => oddsFeaturesVariant(p, asOf, model, sizes, variant, glo, ghi, multTr));
-      out.push(round3(aucScore(logisticPredict(fitLogistic(vTr, yTr), vTe), yTe)));
+      const lam = variant === 'l2_strong' ? 0.02 : 0.005;
+      out.push(round3(aucScore(logisticPredict(fitLogistic(vTr, yTr, lam), vTe), yTe)));
     }
   }
   const oddsCandidates: OddsCandidates = {
@@ -1466,6 +1700,16 @@ function fitOdds(snapshot: Snapshot, model: ModelConstants): { model: LogisticMo
       actual: round3(idx.reduce((s, i) => s + yTe[i]!, 0) / idx.length),
     });
   }
+  const baseAuc = splitResults.map((r) => r.auc);
+  const winsOfAuc = (arr: number[]): number => arr.filter((a, i) => a > baseAuc[i]!).length;
+  const meanAuc = (arr: number[]): string => (arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(3);
+  const oddsCandidates8: OddsCandidates8 = {
+    age_bands_auc: ageBandsAuc,
+    chain_dummies_auc: chainDummiesAuc,
+    growth_age_auc: growthAgeAuc,
+    l2_strong_auc: l2StrongAuc,
+    note: `Age-band dummies for linear age: AUC ${ageBandsAuc.join(' / ')} (mean ${meanAuc(ageBandsAuc)} vs ${meanAuc(baseAuc)}) — wins ${winsOfAuc(ageBandsAuc)} of 5 splits, rejected; the age effect is close enough to linear. Chain-count dummies for the 3+ flag: AUC ${chainDummiesAuc.join(' / ')} (mean ${meanAuc(chainDummiesAuc)}) — wins ${winsOfAuc(chainDummiesAuc)} of 5, rejected; one flag carries the signal. Growth x age interaction: AUC ${growthAgeAuc.join(' / ')} (mean ${meanAuc(growthAgeAuc)}) — wins ${winsOfAuc(growthAgeAuc)} of 5, rejected. Stronger L2 (0.02): AUC ${l2StrongAuc.join(' / ')} (mean ${meanAuc(l2StrongAuc)}) — wins ${winsOfAuc(l2StrongAuc)} of 5, rejected; lambda 0.005 stays.`,
+  };
   const oddsTest: OddsTest = {
     train_n: train.length,
     test_n: test.length,
@@ -1480,6 +1724,7 @@ function fitOdds(snapshot: Snapshot, model: ModelConstants): { model: LogisticMo
     splits: splitResults,
     candidates: oddsCandidates,
     candidates7: oddsCandidates7,
+    candidates8: oddsCandidates8,
   };
   // Final model: fit on ALL protocols, Platt-calibrated out-of-fold on all of them.
   const allSizes = categorySizes(snapshot.protocols);
@@ -1560,18 +1805,19 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   // Only protocols that actually run on a second chain get the second-chain
   // step; a single-chain protocol gets a docs step instead — telling a
   // reader to repeat a deposit "on the same chain as well" would be nonsense.
+  const weeks = Math.ceil(hold / 7);
   const fifth =
     p.chains.length > 1
-      ? { text: `If ${p.name} runs on ${p.chains[1]!} as well, repeat the main deposit there with $25 so the wallet is active on two chains.`, cost: '$25 of capital and about $3 of gas', time: '15 minutes' }
-      : { text: `Read ${p.name}'s own docs and points page to learn exactly which actions it counts towards a future token, and do those first; never pay a fee to claim.`, cost: 'no fee to read, and never pay to claim', time: '15 minutes' };
+      ? { text: `If ${p.name} runs on ${p.chains[1]!} as well, repeat the main deposit there with $25 so the wallet is active on two chains.`, cost: '$25 of capital and about $3 of gas', time: '15 minutes', day: 14, tx: 1, time_min: 15 }
+      : { text: `Read ${p.name}'s own docs and points page to learn exactly which actions it counts towards a future token, and do those first; never pay a fee to claim.`, cost: 'no fee to read, and never pay to claim', time: '15 minutes', day: 14, tx: 0, time_min: 15 };
   return [
-    { text: `Use a fresh wallet that holds only the funds you plan to farm with ${p.name}, and keep its seed phrase offline, never in a screenshot or a shared file.`, cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
-    { text: action, cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`, time: '15 minutes to set up' },
-    { text: weekly, cost: 'about $2 of gas a week', time: '10 minutes a week' },
-    { text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot, and do not withdraw and re-enter in the same week.`, cost: `the $${capital} stays in the position`, time: `${hold} days` },
+    { text: `Use a fresh wallet that holds only the funds you plan to farm with ${p.name}, and keep its seed phrase offline, never in a screenshot or a shared file.`, cost: 'under $3 of gas for the first transaction', time: '5 minutes', day: 0, tx: 1, time_min: 5 },
+    { text: action, cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`, time: '15 minutes to set up', day: 0, tx: 1, time_min: 15 },
+    { text: weekly, cost: 'about $2 of gas a week', time: '10 minutes a week', day: 7, tx: weeks, time_min: 10 * weeks },
+    { text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot, and do not withdraw and re-enter in the same week.`, cost: `the $${capital} stays in the position`, time: `${hold} days`, day: hold, tx: 0, time_min: 0 },
     fifth,
-    { text: `Before you withdraw, open ${p.name}'s own points or rewards page from the link it publishes itself, and never pay a fee to claim.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
-    { text: `Write the wallet, the dates and every transaction in a farm log, and unwind if ${p.name} records a token, its TVL falls for two weeks, or a safer protocol outranks it.`, cost: 'nothing but the log', time: '5 minutes' },
+    { text: `Before you withdraw, open ${p.name}'s own points or rewards page from the link it publishes itself, and never pay a fee to claim.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes', day: hold, tx: 0, time_min: 10 },
+    { text: `Write the wallet, the dates and every transaction in a farm log, and unwind if ${p.name} records a token, its TVL falls for two weeks, or a safer protocol outranks it.`, cost: 'nothing but the log', time: '5 minutes', day: hold, tx: 0, time_min: 5 },
   ];
 }
 
@@ -1645,8 +1891,40 @@ function getFits(snapshot: Snapshot, model: ModelConstants): CachedFits {
   return cachedFits;
 }
 
+/** The 2-3 nearest priced peers for a pre-token protocol: live-token
+ * protocols sorted by same category first, then by |log TVL| distance,
+ * with their raw FDV/TVL multiples and the implied value this row would
+ * carry at each peer's multiple (same odds). Also a held-out multiple:
+ * the size curve refitted with those peers removed, so the peer
+ * cross-check does not rest on a fit those peers themselves trained.
+ * The peers WERE in the full fit, so the peer multiples are a
+ * cross-check, not an independent test — the honest held-out numbers
+ * are the blind-miss and walk-forward figures in the Model lab. */
+export function nearestPeers(
+  p: SnapshotProtocol,
+  liveFit: SnapshotProtocol[],
+  beta: number[],
+  odds: number,
+): { peers: NearestPeer[]; heldout_multiple: number } {
+  const logTvl = Math.log10(Math.max(p.tvl_usd, 1));
+  const sorted = [...liveFit].sort((a, b) => {
+    const catA = a.category === p.category ? 0 : 1;
+    const catB = b.category === p.category ? 0 : 1;
+    if (catA !== catB) return catA - catB;
+    return Math.abs(Math.log10(Math.max(a.tvl_usd, 1)) - logTvl) - Math.abs(Math.log10(Math.max(b.tvl_usd, 1)) - logTvl);
+  });
+  const peers = sorted.slice(0, 3).map((q) => {
+    const multiple = q.mcap_usd! / q.tvl_usd;
+    return { slug: q.slug, name: q.name, tvl_usd: q.tvl_usd, multiple: round4(multiple), implied_at_peer_usd: Math.max(1, Math.round(p.tvl_usd * multiple * odds)) };
+  });
+  const peerSlugs = new Set(peers.map((x) => x.slug));
+  const rest = liveFit.filter((q) => !peerSlugs.has(q.slug));
+  const betaHo = ols(rest.map((q) => valueFeatures(q)), rest.map((q) => valueTarget(q, MODEL)));
+  return { peers, heldout_multiple: round4(Math.exp(dot(betaHo, valueFeatures(p)))) };
+}
+
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
-  const { byCategory, global, sizes, fit, oddsFit } = getFits(snapshot, model);
+  const { byCategory, global, sizes, liveFit, fit, oddsFit } = getFits(snapshot, model);
   const watch = new Set(snapshot.watchlist);
   const chosen = snapshot.protocols.filter((p) => isRankable(p));
   const chosenSlugs = new Set(chosen.map((p) => p.slug));
@@ -1697,6 +1975,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     // the odds (it is not in the value curve — it was tested and dropped),
     // TVL moves both the value curve and the odds, odds move the implied
     // value directly.
+    const peers = nearestPeers(s.p, liveFit, fit.beta, s.odds);
     const growthPlus = Math.max(1, Math.round(s.launchValue * oddsOf(oddsFit.model, { ...s.p, change_7d: (s.p.change_7d ?? 0) + 20 }, snapshot.as_of, model)));
     const tvlProtocol = { ...s.p, tvl_usd: 1.5 * s.p.tvl_usd };
     const tvlPlus = Math.max(1, Math.round(tvlProtocol.tvl_usd * Math.exp(dot(fit.beta, valueFeatures(tvlProtocol))) * oddsOf(oddsFit.model, tvlProtocol, snapshot.as_of, model)));
@@ -1742,6 +2021,9 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
         category_size: s.catSize,
       },
       farm_steps: farmSteps(s.p, s.age).map(stepText),
+      farm_step_detail: farmSteps(s.p, s.age).map((st) => ({ day: st.day, cost: st.cost, time: st.time, tx: st.tx })),
+      nearest_peers: peers.peers,
+      heldout_multiple: peers.heldout_multiple,
     } as BoardRow;
   });
 }
@@ -1785,6 +2067,9 @@ export function radarRow(row: BoardRow): RadarRow {
     fitted_multiple: row.model.fitted_multiple,
     category_size: row.model.category_size,
     farm_steps: row.farm_steps,
+    farm_step_detail: row.farm_step_detail,
+    nearest_peers: row.nearest_peers,
+    heldout_multiple: row.heldout_multiple,
   };
 }
 
@@ -1815,7 +2100,28 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     excluded: [...excluded.entries()].map(([reason, n]) => ({ reason, n })).sort((a, b) => b.n - a.n),
     live_fit_n: liveFit.length,
   };
+  // The 758-protocol ledger: every protocol in exactly one named lane,
+  // each lane priced by its TVL (and market cap where one trades, and
+  // implied value where a row is ranked). Lanes sum to 758 by
+  // construction; the integrity strip checks the sum at run time.
+  const sumTvl = (ps: SnapshotProtocol[]): number => Math.round(ps.reduce((a, p) => a + p.tvl_usd, 0));
+  const sumMcap = (ps: SnapshotProtocol[]): number => Math.round(ps.reduce((a, p) => a + (p.mcap_usd !== null && p.mcap_usd > 0 ? p.mcap_usd : 0), 0));
+  const liveNotFit = snapshot.protocols.filter((p) => hasTokenRecord(p) && !(p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0));
+  const symbolOnly = snapshot.protocols.filter((p) => p.symbol !== null && p.gecko_id === null && p.mcap_usd === null);
+  const ledger: LedgerLane[] = [
+    { lane: 'Watchlist — ranked', n: board.filter((r) => r.watchlist).length, tvl_usd: sumTvl(board.filter((r) => r.watchlist).map((r) => snapshot.protocols.find((p) => p.slug === r.slug)!)), mcap_usd: 0, implied_usd: Math.round(board.filter((r) => r.watchlist).reduce((a, r) => a + r.implied_value_usd, 0)), note: 'On the watchlist (TVL $50M+), no token recorded' },
+    { lane: 'Below the floor — ranked', n: board.filter((r) => !r.watchlist).length, tvl_usd: sumTvl(board.filter((r) => !r.watchlist).map((r) => snapshot.protocols.find((p) => p.slug === r.slug)!)), mcap_usd: 0, implied_usd: Math.round(board.filter((r) => !r.watchlist).reduce((a, r) => a + r.implied_value_usd, 0)), note: 'Pre-token, below the $50M floor, ranked with the watchlist' },
+    { lane: 'Live tokens — fitted', n: liveFit.length, tvl_usd: sumTvl(liveFit), mcap_usd: sumMcap(liveFit), implied_usd: null, note: 'Token trades; market cap is the value, so no implied value is modelled' },
+    { lane: 'Live tokens — not fitted', n: liveNotFit.length, tvl_usd: sumTvl(liveNotFit), mcap_usd: sumMcap(liveNotFit), implied_usd: null, note: 'Record a token but carry no usable market cap (29 with none) or no TVL, so they cannot fit the curve' },
+    { lane: 'Symbol only — set aside', n: symbolOnly.length, tvl_usd: sumTvl(symbolOnly), mcap_usd: 0, implied_usd: null, note: 'A ticker but no CoinGecko id and no market cap: neither pre-token nor live, priced by TVL only' },
+    ...[...excluded.entries()].map(([reason, n]) => {
+      const ps = snapshot.protocols.filter((p) => isPreToken(p) && exclusionReason(p) === reason);
+      return { lane: `Excluded pre-token — ${reason}`, n, tvl_usd: sumTvl(ps), mcap_usd: 0, implied_usd: null, note: 'Pre-token on all three fields, excluded by the same rule as the watchlist' };
+    }),
+  ];
+  const ledgerTotal = ledger.reduce((a, l) => a + l.n, 0);
   const integrity: IntegrityCheck[] = [
+    { name: '758 reconciliation', detail: `${ledger.map((l) => l.n).join(' + ')} = ${ledgerTotal} of ${snapshot.protocols.length} protocols — every protocol in exactly one named lane`, pass: ledgerTotal === snapshot.protocols.length },
     { name: 'Board rows', detail: `${board.length} rows, 100–4000 required`, pass: board.length >= 100 && board.length <= 4000 },
     { name: 'Watchlist coverage', detail: `${snapshot.watchlist.filter((s) => board.some((r) => r.slug === s)).length}/${snapshot.watchlist.length} watchlist protocols on the board`, pass: snapshot.watchlist.every((s) => board.some((r) => r.slug === s)) },
     { name: 'Ranks 1–N', detail: `ranks run 1 to ${board.length} with no gaps`, pass: board.every((r, i) => r.rank === i + 1) },
@@ -1871,6 +2177,11 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       estimator: fit.estimator,
       value_candidates: fit.valueCandidates,
       value_candidates7: fit.valueCandidates7,
+      value_candidates8: fit.valueCandidates8,
+      blind_miss: fit.blind_miss,
+      blind_baseline_miss: fit.blind_baseline_miss,
+      walk_miss: fit.walk_miss,
+      walk_baseline_miss: fit.walk_baseline_miss,
       odds: oddsFit.test,
     },
     audit,
@@ -1880,6 +2191,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       Thin: board.filter((r) => r.farm.verdict === 'Thin').length,
       Skip: board.filter((r) => r.farm.verdict === 'Skip').length,
     },
+    ledger,
     median_odds: round3(sortedOdds[mid]!),
     median_implied_usd: sortedImp[mid]!,
     odds_context: oddsContext,

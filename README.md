@@ -18,7 +18,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input token-radar-01-kit/i
 Then open `out/dashboard/index.html` in a browser. No network is needed.
 Two runs of `main.ts` on the same snapshot are byte-identical.
 
-## Model — radar-7 (v6)
+## Model — radar-8 (v7)
 
 Expected launch value, fitted and tested — not a flat multiple with
 hand-set weights. From the snapshot's own figures only. The snapshot
@@ -196,6 +196,56 @@ splits (kNN mean AUC 0.55–0.60, boosting 0.58–0.59, vs 0.67 for the
 logistic model). The rejections are reported here and in the Model lab
 so the tests are visible.
 
+**What changed in radar-8 (v7):** the fitted model is **unchanged**
+from radar-5 for the third version running — same value curve, same six
+odds features, same Platt calibration, same board, same top five, same
+verdicts — because all seven new ideas tested for v7 lost on the five
+held-out splits (see below). What changed is the dashboard: a
+758-protocol ledger with every protocol in a named lane and the
+set-asides priced, a 758 reconciliation line in the integrity strip,
+blind-miss ×3.505 (baseline ×4.176) and walk-forward miss ×3.104
+(baseline ×5.162) on the cover and in the Model lab, nearest priced
+peers held out in every detail view (curve refitted without those
+peers), and farm economics with time — a per-step day/cost/time/tx
+table and a net waterfall per plan, with net $/hour on every board row.
+The v6 dashboard is otherwise kept intact.
+
+**radar-8 candidates, each tested on all five held-out splits (and on
+leave-one-out for the value curve):**
+
+- **Value: Huber robust fit (k = 1.345, MAD scale)** — 1.606 / 1.583 /
+  1.602 / 1.579 / 1.670 vs OLS 1.606 / 1.584 / 1.602 / 1.580 / 1.670,
+  LOO 1.661 vs 1.660. Wins 2 of 5 splits, by ≤0.001, and loses on LOO.
+  Rejected.
+- **Value: hinged two-slope size curve (slope changes at median TVL)**
+  — 1.615 / 1.585 / 1.604 / 1.609 / 1.668, LOO 1.669 vs 1.660. Wins 1
+  of 5 splits. Rejected.
+- **Value: fit only on live rows with TVL ≥ $10M** — 1.624 / 1.590 /
+  1.593 / 1.598 / 1.668, LOO 1.664 vs 1.660. Wins 2 of 5 splits.
+  Rejected; the tiny-TVL tail carries signal, not just noise.
+- **Odds: age-band dummies (<180d, 1–3y, >3y) for linear age** — AUC
+  0.564 / 0.619 / 0.568 / 0.711 / 0.701 (mean 0.633 vs 0.673). Wins 1
+  of 5 splits. Rejected; the age effect is close enough to linear.
+- **Odds: chain-count dummies (2 chains, 3+ chains) for the 3+ flag**
+  — AUC 0.608 / 0.672 / 0.640 / 0.718 / 0.698 (mean 0.667). Wins 0 of
+  5 splits. Rejected; one flag carries the signal.
+- **Odds: growth × age interaction** — AUC 0.573 / 0.674 / 0.588 /
+  0.718 / 0.699 (mean 0.650). Wins 1 of 5 splits. Rejected.
+- **Odds: stronger L2 (0.02 instead of 0.005)** — AUC 0.619 / 0.675 /
+  0.654 / 0.717 / 0.700 (mean 0.673 vs 0.673). Wins 2 of 5 splits.
+  Rejected; lambda 0.005 stays.
+
+Eighteen new ideas across radar-6, radar-7 and radar-8, none of which
+moved either number. The blind miss and walk-forward miss are computed
+at run time by `lib/model.ts`: the median factor by which the fitted
+value misses on held-out rows — median exp(|predicted log ratio −
+actual|) — on the slug-hash split (blind: it uses no listing date, so
+no age can leak into it) and on the walk-forward split (train listed
+before 2024-01-01), each beside the same number for the
+category-median baseline. Blind ×3.505 vs ×4.176, walk-forward ×3.104
+vs ×5.162: the fit beats the baseline on both, and both numbers are
+wide — that is why every row carries a rank range.
+
 **What changed in radar-7 (v6):** the fitted model is **unchanged**
 from radar-5 — same value curve (`log ratio = 5.344 − 0.880 ·
 log10(TVL)`), same six odds features, same out-of-fold Platt
@@ -344,6 +394,17 @@ through the fitted models, per-row odds drivers, a full
 reported rather than hidden. Nothing in this repo is copied from another
 entry; the model, the farm plans and this text are our own writing.
 
+**Ledger — all 758 protocols in named lanes:** watchlist ranked 40
+(TVL $12.93B, implied $175.6M) · below the floor ranked 158 (TVL
+$7.77B, implied $213.3M) · live tokens fitted 128 (TVL $91.39B,
+market cap $15.55B) · live tokens not fitted 30 (TVL $1.34B, no usable
+market cap) · symbol-only set aside 258 (TVL $237.17B) · excluded
+pre-token 144 (excluded category 128, TVL $114.26B; versioned name 11,
+TVL $0.69B; wrapped/staked 5, TVL $0.14B). 40 + 158 + 128 + 30 + 258 +
+128 + 11 + 5 = 758. The set-asides are priced by what the snapshot
+does carry for them — TVL for all of them, market cap where one trades
+— and the integrity strip checks the sum at run time.
+
 **Exclusions, applied to every row:** pre-token only (market cap,
 CoinGecko id and symbol all null), and not a wrapped, staked or bridged
 product of a token that already trades — category not CEX, Bridge,
@@ -374,16 +435,20 @@ growth; the second-chain step appears only for protocols that
 actually run on a second chain), eligibility, risks, and what would
 change its ranking.
 
-**Dashboard:** Board (with integrity strip, KPI strip, a rank-range
-column, the implied-value
-formula in the hero, search, filters including farm verdict, sortable
-columns, Quality renamed from Score with rank-by-implied-value stated),
-Detail, Compare (any two protocols side by side), Live tokens, Model
-lab (a "what this entry does differently" summary at the top, fitted
-terms, held-out tests on five value splits and five odds splits,
-estimator comparison, ablation, dropped terms, the six radar-6
-candidates and the five radar-7 candidates with their numbers, odds calibration, audit). Static, no
-network calls.
+**Dashboard:** Board (with integrity strip including a 758
+reconciliation line, KPI strip, blind-miss and walk-forward miss on the
+cover, a rank-range column, the implied-value formula in the hero,
+search, filters including farm verdict, sortable columns, Quality
+renamed from Score with rank-by-implied-value stated, net $/hour on
+every row), Detail (nearest priced peers held out, a per-step
+day/cost/time/tx farm table, a net waterfall), Compare (any two
+protocols side by side), Live tokens, Model lab (a "what this entry
+does differently" summary at the top, fitted terms, held-out tests on
+five value splits and five odds splits, estimator comparison, ablation,
+dropped terms, the six radar-6 candidates, the five radar-7 candidates
+and the seven radar-8 candidates with their numbers, odds calibration,
+and a 758-protocol ledger with every protocol in a named lane and the
+set-asides priced). Static, no network calls.
 
 ## Files
 
